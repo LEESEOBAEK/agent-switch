@@ -1,4 +1,5 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
+import { spawn } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { executeApplyPlan } from '../server/executor';
 import { createNodeFsAdapter } from '../server/fs-adapter';
@@ -9,6 +10,7 @@ import {
   BUILTIN_PRESETS,
   cloneSwitchConfig,
   computeApplyPlan,
+  findPresetByQuery,
   renderDocFiles,
   renderManagedSection,
   type Preset,
@@ -17,19 +19,20 @@ import { mergeManagedSection } from '../src/shared/managed-section';
 
 function printHelp(): void {
   console.log(`
-Agent Switch — 로컬 에이전트 설정 스위치 CLI
+Agent Switch — Local visual & CLI switcher for agent-skills workspaces
 
-사용법:
+Usage:
   agent-switch [--no-open] [--port 4311] [--path <dir>]
-    현재 폴더를 Workspace로 자동 등록하고 웹 UI(http://127.0.0.1:4311)를 엽니다.
-    이미 서버가 실행 중이면 재사용하고 현재 폴더만 추가합니다.
+    Registers the current directory as a Workspace and opens the local web UI (http://127.0.0.1:4311).
+    If a server is already running on that port, reuses it and registers the directory.
 
-  agent-switch apply [--preset "내 기본 구성"] [--dry-run] [--path <dir>]
-    웹 UI를 열지 않고 프리셋을 현재 폴더에 바로 적용합니다.
-    --dry-run   실제 쓰기 없이 Apply Plan 변경 예정 목록만 출력
+  agent-switch apply [--preset <id-or-name>] [--dry-run] [--path <dir>]
+    Applies a Preset directly to the target directory without opening the web UI.
+    Default preset: local-default ("Local Default")
+    --dry-run   Preview the Apply Plan without writing to disk
 
   agent-switch --help
-    이 도움말을 표시합니다.
+    Show this help message.
 `);
 }
 
@@ -41,13 +44,13 @@ function getFlagValue(args: string[], flag: string): string | undefined {
 
 function openBrowser(url: string): void {
   try {
-    if (process.platform === 'win32') {
-      Bun.spawn(['cmd', '/c', 'start', '', url], { stdout: 'ignore', stderr: 'ignore' });
-    } else if (process.platform === 'darwin') {
-      Bun.spawn(['open', url], { stdout: 'ignore', stderr: 'ignore' });
-    } else {
-      Bun.spawn(['xdg-open', url], { stdout: 'ignore', stderr: 'ignore' });
-    }
+    const child =
+      process.platform === 'win32'
+        ? spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' })
+        : process.platform === 'darwin'
+          ? spawn('open', [url], { detached: true, stdio: 'ignore' })
+          : spawn('xdg-open', [url], { detached: true, stdio: 'ignore' });
+    child.unref();
   } catch {
     // Non-fatal: user can still open the printed URL manually
   }
@@ -59,7 +62,7 @@ function normalizePathKey(p: string): string {
 
 async function runApply(args: string[]): Promise<number> {
   const targetDir = resolve(getFlagValue(args, '--path') ?? process.cwd());
-  const presetQuery = (getFlagValue(args, '--preset') ?? '내 기본 구성').trim();
+  const presetQuery = (getFlagValue(args, '--preset') ?? 'local-default').trim();
   const dryRun = args.includes('--dry-run');
 
   const fs = createNodeFsAdapter();
@@ -70,21 +73,19 @@ async function runApply(args: string[]): Promise<number> {
     ...state.customPresets,
   ];
 
-  const matched = allPresets.find(
-    (p) =>
-      p.name.toLowerCase() === presetQuery.toLowerCase() ||
-      p.id.toLowerCase() === presetQuery.toLowerCase()
-  );
+  const matched = findPresetByQuery(allPresets, presetQuery);
 
   if (!matched) {
-    console.error(`프리셋 "${presetQuery}"을(를) 찾을 수 없습니다.`);
-    console.error(`사용 가능한 프리셋: ${allPresets.map((p) => `"${p.name}"`).join(', ')}`);
+    console.error(`[agent-switch] Preset "${presetQuery}" not found.`);
+    console.error(
+      `[agent-switch] Available presets: ${allPresets.map((p) => `${p.id} ("${p.name}")`).join(', ')}`
+    );
     return 1;
   }
 
   const scanned = await scanWorkspace({ id: 'cli-target', path: targetDir }, fs);
   if (scanned.health === 'missing_path') {
-    console.error(`경로를 찾을 수 없습니다: ${targetDir}`);
+    console.error(`[agent-switch] Directory not found: ${targetDir}`);
     return 1;
   }
 
@@ -118,17 +119,17 @@ async function runApply(args: string[]): Promise<number> {
   }
 
   if (actionable.length === 0) {
-    console.log(`[agent-switch] ${targetDir} — 이미 "${matched.name}" 구성과 일치합니다 (변경 없음).`);
+    console.log(`[agent-switch] ${targetDir} — already matches "${matched.name}" (no changes).`);
     return 0;
   }
 
-  console.log(`[agent-switch] Apply Plan ("${matched.name}" → ${targetDir}):`);
+  console.log(`[agent-switch] Apply Plan ("${matched.name}" -> ${targetDir}):`);
   for (const item of actionable) {
     console.log(`  - [${item.op}] ${item.path}`);
   }
 
   if (dryRun) {
-    console.log('[agent-switch] --dry-run 모드이므로 실제 파일을 수정하지 않았습니다.');
+    console.log('[agent-switch] --dry-run enabled; no files were modified.');
     return 0;
   }
 
@@ -140,22 +141,22 @@ async function runApply(args: string[]): Promise<number> {
   );
 
   if (result.status === 'applied') {
-    console.log(`[agent-switch] 적용 완료 (${result.appliedPaths.length}개 파일).`);
+    console.log(`[agent-switch] Applied (${result.appliedPaths.length} file(s)).`);
     return 0;
   }
   if (result.status === 'stale_disk') {
-    console.error(`[agent-switch] 외부 변경 충돌로 중단됨: ${result.conflictingPaths.join(', ')}`);
+    console.error(`[agent-switch] Aborted due to external disk conflict: ${result.conflictingPaths.join(', ')}`);
     return 1;
   }
   if (result.status === 'partial_failure') {
-    console.error('[agent-switch] 일부 파일 적용 실패:');
+    console.error('[agent-switch] Partial write failure:');
     for (const f of result.failed) {
       console.error(`  - ${f.path}: ${f.reason}`);
     }
     return 1;
   }
 
-  console.error('[agent-switch] 유효성 오류로 적용이 취소되었습니다.');
+  console.error('[agent-switch] Aborted due to validation errors.');
   return 1;
 }
 
@@ -200,7 +201,7 @@ async function runServe(args: string[]): Promise<number> {
   if (alreadyRunning) {
     const wsId = await ensureRegisteredOnServer(baseUrl, targetDir);
     const url = wsId ? `${baseUrl}/?workspace=${encodeURIComponent(wsId)}` : baseUrl;
-    console.log(`[agent-switch] 실행 중인 서버에 현재 Workspace를 연결했습니다: ${url}`);
+    console.log(`[agent-switch] Connected workspace to running server: ${url}`);
     if (!noOpen) openBrowser(url);
     return 0;
   }
@@ -214,7 +215,7 @@ async function runServe(args: string[]): Promise<number> {
 
   const wsId = await ensureRegisteredOnServer(running.url, targetDir);
   const url = wsId ? `${running.url}/?workspace=${encodeURIComponent(wsId)}` : running.url;
-  console.log(`[agent-switch] 서버 실행 중: ${url}`);
+  console.log(`[agent-switch] Server running at ${url}`);
   if (!noOpen) openBrowser(url);
 
   await new Promise<void>((resolveStop) => {

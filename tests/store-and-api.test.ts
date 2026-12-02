@@ -90,7 +90,7 @@ describe('LocalStore & HTTP API Server (Ticket 14)', () => {
     expect(del2Res.status).toBe(200);
 
     // 3. Built-in preset delete -> 403 (EC-8)
-    const delBuiltinRes = await fetch(`${srv.url}/api/presets/my-default`, { method: 'DELETE' });
+    const delBuiltinRes = await fetch(`${srv.url}/api/presets/local-default`, { method: 'DELETE' });
     expect(delBuiltinRes.status).toBe(403);
 
     // 4. Create, duplicate -> 409, and delete custom preset

@@ -11,6 +11,7 @@ import {
   FolderGit2,
   FolderX,
   GitBranch,
+  Languages,
   Layers,
   Lock,
   PanelLeft,
@@ -52,6 +53,14 @@ import {
   fetchBootstrap,
   hydrateWorkspace,
 } from './lib/api-client';
+import {
+  loadInitialLocale,
+  localizePreset,
+  localizeValidationError,
+  saveLocale,
+  UI_COPY,
+  type Locale,
+} from './lib/i18n';
 import { ApplyPlanPanel } from './components/ApplyPlanPanel';
 import { MatrixView } from './components/MatrixView';
 import { Dialog, Drawer, OpBadge, Switch } from './components/ui';
@@ -72,9 +81,13 @@ const TRACKERS: Array<{ id: IssueTrackerKind; label: string }> = [
 ];
 
 export function App() {
+  const [locale, setLocale] = useState<Locale>(loadInitialLocale);
+  const t = UI_COPY[locale];
+
   const [view, setView] = useState<ViewMode>('workbench');
-  const [workspaces, setWorkspaces] = useState<Workspace[]>(createInitialWorkspaces);
-  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>('ws-ux-ui');
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [bootstrapping, setBootstrapping] = useState<boolean>(true);
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>('');
   const [presets, setPresets] = useState<Preset[]>(() =>
     BUILTIN_PRESETS.map((p) => ({ ...p, config: cloneSwitchConfig(p.config) }))
   );
@@ -90,18 +103,29 @@ export function App() {
   const [presetModalOpen, setPresetModalOpen] = useState(false);
   const [presetNameInput, setPresetNameInput] = useState('');
   const [wsModalOpen, setWsModalOpen] = useState(false);
-  const [wsPathInput, setWsPathInput] = useState('D:\\work\\new-service');
+  const [wsPathInput, setWsPathInput] = useState('');
   const [relocateModalOpen, setRelocateModalOpen] = useState(false);
   const [relocatePathInput, setRelocatePathInput] = useState('');
   const [rescanConfirmWsId, setRescanConfirmWsId] = useState<string | null>(null);
 
   const simMenuRef = useRef<HTMLDivElement | null>(null);
 
+  useEffect(() => {
+    saveLocale(locale);
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = locale;
+    }
+  }, [locale]);
+
+  const toggleLocale = () => setLocale((prev) => (prev === 'en' ? 'ko' : 'en'));
+
   const activeWorkspace = workspaces.find((w) => w.id === selectedWorkspaceId) ?? workspaces[0];
-  const cfg = activeWorkspace.draftConfig;
-  const plan = computeApplyPlan(activeWorkspace);
-  const validation = validateSwitchConfig(cfg);
-  const isMissing = activeWorkspace.health === 'missing_path';
+  const cfg = activeWorkspace?.draftConfig;
+  const plan = activeWorkspace ? computeApplyPlan(activeWorkspace) : null;
+  const validation = cfg
+    ? validateSwitchConfig(cfg)
+    : { labelErrors: {}, contextsError: undefined, hasErrors: false };
+  const isMissing = activeWorkspace?.health === 'missing_path';
 
   const notify = (message: string, tone: ToastTone = 'success') => setToast({ message, tone });
 
@@ -121,12 +145,20 @@ export function App() {
         }
         setApiConnected(true);
         setApiOfflineError(null);
+        setBootstrapping(false);
       })
       .catch((err) => {
         setApiConnected(false);
         setApiOfflineError(
-          err instanceof Error ? err.message : '로컬 API 서버(127.0.0.1:4311)에 연결할 수 없습니다.'
+          err instanceof Error ? err.message : 'Unable to reach local API server (127.0.0.1:4311).'
         );
+        setWorkspaces((prev) => {
+          if (prev.length > 0) return prev;
+          const fallback = createInitialWorkspaces();
+          setSelectedWorkspaceId(fallback[0].id);
+          return fallback;
+        });
+        setBootstrapping(false);
       });
   };
 
@@ -190,10 +222,13 @@ export function App() {
     }
   };
 
-  const updateDraftFields = (partial: Partial<SwitchConfig>, focusPath?: string) =>
+  const updateDraftFields = (partial: Partial<SwitchConfig>, focusPath?: string) => {
+    if (!activeWorkspace) return;
     handleUpdateDraft(activeWorkspace.id, (prev) => ({ ...prev, ...partial }), focusPath);
+  };
 
-  const patchLabel = (key: keyof TriageLabelsMap, value: string) =>
+  const patchLabel = (key: keyof TriageLabelsMap, value: string) => {
+    if (!activeWorkspace) return;
     handleUpdateDraft(
       activeWorkspace.id,
       (prev) => ({
@@ -202,6 +237,7 @@ export function App() {
       }),
       'docs/agents/triage-labels.md'
     );
+  };
 
   const handleApplyPreset = (wsId: string, presetId: string) => {
     const preset = presets.find((p) => p.id === presetId);
@@ -217,7 +253,7 @@ export function App() {
     const firstChanged = nextPlan.items.find((i) => i.op !== 'UNCHANGED');
     if (firstChanged) setSelectedDiffPath(firstChanged.path);
     setNavDrawerOpen(false);
-    notify(`"${preset.name}" 프리셋을 ${ws.name}에 불러왔습니다.`, 'success');
+    notify(t.toastPresetLoaded(localizePreset(preset, locale).name, ws.name), 'success');
   };
 
   const handleDeleteCustomPreset = async (presetId: string) => {
@@ -227,12 +263,12 @@ export function App() {
       try {
         await apiDeletePreset(presetId);
       } catch (err) {
-        notify(err instanceof Error ? err.message : '프리셋 삭제 실패', 'error');
+        notify(err instanceof Error ? err.message : t.toastPresetDeleteFail, 'error');
         return;
       }
     }
     setPresets((prev) => prev.filter((p) => p.id !== presetId));
-    notify(`커스텀 프리셋 "${target.name}" 삭제됨`, 'warning');
+    notify(t.toastPresetDeleted(target.name), 'warning');
   };
 
   const executeRescan = async (wsId: string, preserveDraft: boolean) => {
@@ -248,14 +284,12 @@ export function App() {
         updateWorkspace(wsId, () => refreshed);
         setRescanConfirmWsId(null);
         notify(
-          preserveDraft
-            ? `${refreshed.name}: 미적용 변경을 유지한 채 디스크 기준을 갱신했습니다.`
-            : `${refreshed.name}: 디스크 상태를 다시 스캔했습니다.`,
+          preserveDraft ? t.toastRescanKeep(refreshed.name) : t.toastRescanReset(refreshed.name),
           'success'
         );
         return;
       } catch (err) {
-        notify(err instanceof Error ? err.message : '디스크 재스캔 실패', 'error');
+        notify(err instanceof Error ? err.message : t.toastRescanFail, 'error');
         setRescanConfirmWsId(null);
         return;
       }
@@ -271,9 +305,7 @@ export function App() {
     }));
     setRescanConfirmWsId(null);
     notify(
-      preserveDraft
-        ? `${ws.name}: 미적용 변경을 유지한 채 디스크 기준을 갱신했습니다.`
-        : `${ws.name}: 디스크 상태를 다시 스캔했습니다.`,
+      preserveDraft ? t.toastRescanKeep(ws.name) : t.toastRescanReset(ws.name),
       'success'
     );
   };
@@ -295,7 +327,7 @@ export function App() {
     if (!ws) return;
 
     if (ws.health === 'stale_disk') {
-      notify('외부 변경 충돌 감지: 덮어쓰기를 중단했습니다. 디스크를 다시 스캔하세요.', 'warning');
+      notify(t.toastStaleAbort, 'warning');
       return;
     }
 
@@ -313,10 +345,7 @@ export function App() {
             ...hydrateWorkspace(res.workspace, item.draftConfig),
             health: 'stale_disk',
           }));
-          notify(
-            `외부 변경 충돌 감지 (${res.conflictingPaths.join(', ')}): 덮어쓰기를 중단했습니다.`,
-            'warning'
-          );
+          notify(t.toastStalePaths(res.conflictingPaths.join(', ')), 'warning');
           return;
         }
         if (res.status === 'partial_failure') {
@@ -325,19 +354,19 @@ export function App() {
             lastFailureReport: { succeeded: res.succeeded, failed: res.failed },
           }));
           setApplyDrawerOpen(false);
-          notify(`${ws.name}: 부분 쓰기 실패 감지 — 디스크 재스캔으로 상태를 동기화했습니다.`, 'error');
+          notify(t.toastPartialFail(ws.name), 'error');
           return;
         }
         if (res.status === 'validation_error') {
-          notify('입력값 유효성 오류를 확인하세요.', 'error');
+          notify(t.toastValidationErr, 'error');
           return;
         }
         updateWorkspace(wsId, () => hydrateWorkspace(res.workspace));
         setApplyDrawerOpen(false);
-        notify(`${ws.name}: ${res.appliedPaths.length}개 파일 적용 완료 (SYNCED)`, 'success');
+        notify(t.toastApplied(ws.name, res.appliedPaths.length), 'success');
         return;
       } catch (err) {
-        notify(err instanceof Error ? err.message : 'Apply 실행 중 오류 발생', 'error');
+        notify(err instanceof Error ? err.message : t.toastApplyFail, 'error');
         return;
       }
     }
@@ -351,12 +380,12 @@ export function App() {
         simulatePartialFail: false,
         lastFailureReport: {
           succeeded,
-          failed: [{ path: failedItem.path, reason: 'EACCES: 파일 쓰기 권한 없음 (잠금 상태)' }],
+          failed: [{ path: failedItem.path, reason: 'EACCES: permission denied (locked)' }],
         },
         draftConfig: cloneSwitchConfig(item.diskConfig),
       }));
       setApplyDrawerOpen(false);
-      notify(`${ws.name}: 부분 쓰기 실패 감지 — 디스크 재스캔으로 상태를 동기화했습니다.`, 'error');
+      notify(t.toastPartialFail(ws.name), 'error');
       return;
     }
 
@@ -366,7 +395,7 @@ export function App() {
       diskConfig: cloneSwitchConfig(item.draftConfig),
     }));
     setApplyDrawerOpen(false);
-    notify(`${ws.name}: ${currentPlan.changedCount}개 파일 적용 완료 (SYNCED)`, 'success');
+    notify(t.toastApplied(ws.name, currentPlan.changedCount), 'success');
   };
 
   const handleRevertDraft = (wsId: string) => {
@@ -377,58 +406,61 @@ export function App() {
       lastFailureReport: null,
       draftConfig: cloneSwitchConfig(item.diskConfig),
     }));
-    notify(`${ws.name}: 미적용 변경을 되돌렸습니다.`, 'warning');
+    notify(t.toastReverted(ws.name), 'warning');
   };
 
-  // Global ⌘/Ctrl + Enter shortcut to apply plan (Issue 10, P2-HUD-3)
+  // Global ⌘/Ctrl + Enter shortcut to apply plan
   const anyModalOpen =
     presetModalOpen || wsModalOpen || relocateModalOpen || Boolean(rescanConfirmWsId);
   const canApplyActive =
+    Boolean(activeWorkspace) &&
+    Boolean(plan) &&
     view === 'workbench' &&
     !anyModalOpen &&
     !navDrawerOpen &&
     !isMissing &&
     activeWorkspace.health !== 'stale_disk' &&
     !validation.hasErrors &&
-    plan.changedCount > 0;
+    (plan?.changedCount ?? 0) > 0;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && canApplyActive) {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && canApplyActive && activeWorkspace) {
         e.preventDefault();
-        handleApplyPlan(activeWorkspace.id);
+        void handleApplyPlan(activeWorkspace.id);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
-  // Modal validation states (Issue 10)
+  // Modal validation states
   const trimmedPresetName = presetNameInput.trim();
   const presetNameError = !trimmedPresetName
-    ? '프리셋 이름을 입력하세요.'
+    ? t.presetNameEmpty
     : presets.some((p) => p.name.toLowerCase() === trimmedPresetName.toLowerCase())
-      ? '이미 같은 이름의 프리셋이 존재합니다.'
+      ? t.presetNameDup
       : null;
 
   const trimmedWsPath = wsPathInput.trim();
   const wsPathError = !trimmedWsPath
-    ? 'Workspace 경로를 입력하세요.'
+    ? t.wsPathEmpty
     : workspaces.some((w) => w.path.toLowerCase() === trimmedWsPath.toLowerCase())
-      ? '이미 등록된 Workspace 경로입니다.'
+      ? t.wsPathDup
       : null;
 
   const trimmedRelocatePath = relocatePathInput.trim();
   const relocatePathError = !trimmedRelocatePath
-    ? '새 Workspace 경로를 입력하세요.'
+    ? t.relocatePathEmpty
     : workspaces.some(
-          (w) => w.id !== activeWorkspace.id && w.path.toLowerCase() === trimmedRelocatePath.toLowerCase()
+          (w) =>
+            w.id !== activeWorkspace?.id && w.path.toLowerCase() === trimmedRelocatePath.toLowerCase()
         )
-      ? '다른 Workspace와 중복되는 경로입니다.'
+      ? t.relocatePathDup
       : null;
 
   const handleCreatePreset = async () => {
-    if (presetNameError) return;
+    if (presetNameError || !activeWorkspace) return;
     const snapshot = cloneSwitchConfig(activeWorkspace.draftConfig);
     if (apiConnected) {
       try {
@@ -436,10 +468,10 @@ export function App() {
         setPresets((prev) => [...prev, created]);
         setPresetModalOpen(false);
         setPresetNameInput('');
-        notify(`커스텀 프리셋 "${created.name}" 저장됨`, 'success');
+        notify(t.toastPresetSaved(created.name), 'success');
         return;
       } catch (err) {
-        notify(err instanceof Error ? err.message : '프리셋 저장 실패', 'error');
+        notify(err instanceof Error ? err.message : t.toastPresetSaveFail, 'error');
         return;
       }
     }
@@ -454,7 +486,7 @@ export function App() {
     ]);
     setPresetModalOpen(false);
     setPresetNameInput('');
-    notify(`커스텀 프리셋 "${trimmedPresetName}" 저장됨`, 'success');
+    notify(t.toastPresetSaved(trimmedPresetName), 'success');
   };
 
   const handleAddWorkspace = async () => {
@@ -468,10 +500,10 @@ export function App() {
         setWsModalOpen(false);
         setNavDrawerOpen(false);
         setView('workbench');
-        notify(`Workspace "${created.name}" 등록 및 초기 스캔 완료`, 'success');
+        notify(t.toastWsAdded(created.name), 'success');
         return;
       } catch (err) {
-        notify(err instanceof Error ? err.message : 'Workspace 등록 실패', 'error');
+        notify(err instanceof Error ? err.message : t.toastWsAddFail, 'error');
         return;
       }
     }
@@ -504,20 +536,20 @@ export function App() {
     setWsModalOpen(false);
     setNavDrawerOpen(false);
     setView('workbench');
-    notify(`Workspace "${name}" 등록 및 초기 스캔 완료`, 'success');
+    notify(t.toastWsAdded(name), 'success');
   };
 
   const handleRelocateWorkspace = async () => {
-    if (relocatePathError) return;
+    if (relocatePathError || !activeWorkspace) return;
     if (apiConnected) {
       try {
         const relocated = await apiRelocateWorkspace(activeWorkspace.id, trimmedRelocatePath);
         updateWorkspace(activeWorkspace.id, () => relocated);
         setRelocateModalOpen(false);
-        notify(`${relocated.name}: 경로 재지정 및 재스캔 완료`, 'success');
+        notify(t.toastWsRelocated(relocated.name), 'success');
         return;
       } catch (err) {
-        notify(err instanceof Error ? err.message : '경로 재지정 실패', 'error');
+        notify(err instanceof Error ? err.message : t.toastWsRelocateFail, 'error');
         return;
       }
     }
@@ -528,26 +560,26 @@ export function App() {
       lastFailureReport: null,
     }));
     setRelocateModalOpen(false);
-    notify(`${activeWorkspace.name}: 경로 재지정 및 재스캔 완료`, 'success');
+    notify(t.toastWsRelocated(activeWorkspace.name), 'success');
   };
 
   const handleRemoveWorkspace = async (wsId: string) => {
     if (workspaces.length <= 1) {
-      notify('최소 1개의 Workspace는 유지되어야 합니다.', 'warning');
+      notify(t.toastWsKeepOne, 'warning');
       return;
     }
     if (apiConnected) {
       try {
         await apiRemoveWorkspace(wsId);
       } catch (err) {
-        notify(err instanceof Error ? err.message : 'Workspace 제거 실패', 'error');
+        notify(err instanceof Error ? err.message : t.toastWsRemoveFail, 'error');
         return;
       }
     }
     const remaining = workspaces.filter((w) => w.id !== wsId);
     setWorkspaces(remaining);
     handleSelectWorkspace(remaining[0].id);
-    notify('Workspace를 목록에서 제거했습니다.', 'warning');
+    notify(t.toastWsRemoved, 'warning');
   };
 
   const handlePruneMissingWorkspaces = async () => {
@@ -563,10 +595,10 @@ export function App() {
             setSelectedWorkspaceId(res.workspaces[0].id);
           }
         }
-        notify(`경로 유실 Workspace ${res.removedIds.length}건을 목록에서 정리했습니다.`, 'success');
+        notify(t.toastPruned(res.removedIds.length), 'success');
         return;
       } catch (err) {
-        notify(err instanceof Error ? err.message : '유실 목록 정리 실패', 'error');
+        notify(err instanceof Error ? err.message : t.toastPruneFail, 'error');
         return;
       }
     }
@@ -578,10 +610,11 @@ export function App() {
     if (!nextList.some((w) => w.id === selectedWorkspaceId)) {
       setSelectedWorkspaceId(nextList[0].id);
     }
-    notify(`경로 유실 Workspace ${removed}건을 목록에서 정리했습니다.`, 'success');
+    notify(t.toastPruned(removed), 'success');
   };
 
   const triggerEdgeCase = (mode: WorkspaceHealth | 'partial_fail') => {
+    if (!activeWorkspace) return;
     setSimMenuOpen(false);
     if (mode === 'partial_fail') {
       updateWorkspace(activeWorkspace.id, (item) => ({
@@ -590,7 +623,7 @@ export function App() {
         simulatePartialFail: true,
         lastFailureReport: null,
       }));
-      notify('EC-7 활성화: 스위치를 바꾼 뒤 [Apply Plan 적용]을 누르면 부분 쓰기 실패가 시뮬레이션됩니다.', 'warning');
+      notify('EC-7 active: toggle any switch and click Apply to simulate partial write failure.', 'warning');
       return;
     }
     updateWorkspace(activeWorkspace.id, (item) => ({
@@ -601,16 +634,24 @@ export function App() {
       lastFailureReport: null,
     }));
     if (mode === 'healthy') {
-      notify('정상(Happy Path) 상태로 복원됨', 'success');
+      notify(t.simHealthy, 'success');
     } else if (mode === 'stale_disk') {
-      notify('EC-1 시뮬레이션: 외부 변경 충돌(Stale Disk)', 'warning');
+      notify(t.simStale, 'warning');
     } else if (mode === 'parse_warning') {
       setSelectedDiffPath('AGENTS.md');
-      notify('EC-2 시뮬레이션: AGENTS.md 중복 Managed Section 파싱 경고', 'warning');
+      notify(t.simParse, 'warning');
     } else {
-      notify('EC-3 시뮬레이션: Workspace 경로 유실', 'error');
+      notify(t.simMissing, 'error');
     }
   };
+
+  if (bootstrapping || !activeWorkspace || !cfg || !plan) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0a0a0d] text-sm text-zinc-400">
+        {t.loadingWorkspaces}
+      </div>
+    );
+  }
 
   // Shared Left Rail / Narrow Drawer Navigation Content
   const missingWorkspaceCount = workspaces.filter((w) => w.health === 'missing_path').length;
@@ -619,30 +660,30 @@ export function App() {
   const renderWorkspacePresetNav = (inDrawer = false) => (
     <div className="flex h-full flex-col">
       <div className="mb-2.5 flex items-center justify-between gap-1.5 px-1.5">
-        <span className="text-xs font-semibold text-zinc-400">Workspaces ({workspaces.length})</span>
+        <span className="text-xs font-semibold text-zinc-400">{t.workspacesTitle(workspaces.length)}</span>
         <div className="flex items-center gap-1">
           {canPruneMissing && (
             <button
               type="button"
               onClick={() => void handlePruneMissingWorkspaces()}
-              title={`경로 없음 항목 ${missingWorkspaceCount}건 한 번에 정리`}
+              title={t.pruneTitle(missingWorkspaceCount)}
               className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-rose-500/35 bg-rose-500/12 px-2 py-1 text-xs font-medium text-rose-200 hover:bg-rose-500/20"
             >
               <Trash2 className="h-3 w-3" />
-              정리
+              {t.prune}
             </button>
           )}
           <button
             type="button"
             onClick={() => {
-              setWsPathInput(`D:\\work\\service-${workspaces.length + 1}`);
+              setWsPathInput('');
               setWsModalOpen(true);
               if (inDrawer) setNavDrawerOpen(false);
             }}
             className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs font-medium text-zinc-200 hover:border-zinc-600 hover:text-white"
           >
             <Plus className="h-3.5 w-3.5" />
-            등록
+            {t.add}
           </button>
         </div>
       </div>
@@ -679,32 +720,32 @@ export function App() {
 
                 {ws.health === 'missing_path' ? (
                   <span
-                    title="경로 없음"
+                    title={t.missingTitle}
                     className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-rose-200"
                   >
-                    없음
+                    {t.missingBadge}
                   </span>
                 ) : ws.health === 'stale_disk' || ws.health === 'parse_warning' ? (
-                  <span title={ws.health === 'stale_disk' ? '외부 변경 충돌' : '파싱 경고'}>
+                  <span title={ws.health === 'stale_disk' ? t.staleTitle : t.parseWarnTitle}>
                     <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
                   </span>
                 ) : wsPlan.changedCount > 0 ? (
                   <span
-                    title={`미적용 변경 ${wsPlan.changedCount}건`}
+                    title={t.pendingChangesTitle(wsPlan.changedCount)}
                     className="rounded-full bg-amber-500/20 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-300"
                   >
                     {wsPlan.changedCount}
                   </span>
                 ) : configured ? (
                   <span
-                    title="설정됨 (SYNCED)"
-                    aria-label="설정됨 (SYNCED)"
+                    title={t.syncedTitle}
+                    aria-label={t.syncedTitle}
                     className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-400"
                   />
                 ) : (
                   <span
-                    title="미설정"
-                    aria-label="미설정"
+                    title={t.unconfiguredTitle}
+                    aria-label={t.unconfiguredTitle}
                     className="h-2.5 w-2.5 shrink-0 rounded-full border-2 border-zinc-500 bg-transparent"
                   />
                 )}
@@ -723,48 +764,51 @@ export function App() {
             type="button"
             disabled={isMissing}
             onClick={() => {
-              setPresetNameInput(`${activeWorkspace.name} 커스텀`);
+              setPresetNameInput(`${activeWorkspace.name} custom`);
               setPresetModalOpen(true);
               if (inDrawer) setNavDrawerOpen(false);
             }}
             className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-zinc-300 hover:text-blue-400 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <BookmarkPlus className="h-3.5 w-3.5" />
-            현재 저장
+            {t.saveCurrent}
           </button>
         </div>
 
         <div className="space-y-2">
-          {presets.map((preset) => (
-            <div
-              key={preset.id}
-              className="group flex items-stretch gap-1 rounded-lg border border-zinc-800/90 bg-zinc-900/60 transition hover:border-blue-500/45 hover:bg-zinc-900"
-            >
-              <button
-                type="button"
-                disabled={isMissing}
-                onClick={() => handleApplyPreset(activeWorkspace.id, preset.id)}
-                className="min-w-0 flex-1 cursor-pointer px-3 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-40"
+          {presets.map((preset) => {
+            const loc = localizePreset(preset, locale);
+            return (
+              <div
+                key={preset.id}
+                className="group flex items-stretch gap-1 rounded-lg border border-zinc-800/90 bg-zinc-900/60 transition hover:border-blue-500/45 hover:bg-zinc-900"
               >
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate text-[13px] font-medium text-zinc-100">{preset.name}</span>
-                  {preset.builtin ? <Lock className="h-3 w-3 shrink-0 text-zinc-500" /> : null}
-                </div>
-                <p className="mt-0.5 line-clamp-1 text-xs text-zinc-400">{preset.description}</p>
-              </button>
-              {!preset.builtin && (
                 <button
                   type="button"
-                  aria-label={`${preset.name} 프리셋 삭제`}
-                  title="커스텀 프리셋 삭제"
-                  onClick={() => handleDeleteCustomPreset(preset.id)}
-                  className="flex cursor-pointer items-center px-2.5 text-zinc-400 opacity-0 transition hover:text-rose-400 group-hover:opacity-100 focus-visible:opacity-100"
+                  disabled={isMissing}
+                  onClick={() => handleApplyPreset(activeWorkspace.id, preset.id)}
+                  className="min-w-0 flex-1 cursor-pointer px-3 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-[13px] font-medium text-zinc-100">{loc.name}</span>
+                    {preset.builtin ? <Lock className="h-3 w-3 shrink-0 text-zinc-500" /> : null}
+                  </div>
+                  <p className="mt-0.5 line-clamp-1 text-xs text-zinc-400">{loc.description}</p>
                 </button>
-              )}
-            </div>
-          ))}
+                {!preset.builtin && (
+                  <button
+                    type="button"
+                    aria-label={t.deletePresetAria(loc.name)}
+                    title={t.deletePresetTitle}
+                    onClick={() => handleDeleteCustomPreset(preset.id)}
+                    className="flex cursor-pointer items-center px-2.5 text-zinc-400 opacity-0 transition hover:text-rose-400 group-hover:opacity-100 focus-visible:opacity-100"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>
@@ -781,7 +825,7 @@ export function App() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#0a0a0d] text-zinc-100 lg:h-screen lg:overflow-hidden">
-      {/* Global Top Bar (z-30, zero overflow at 480px–560px) */}
+      {/* Global Top Bar */}
       <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-zinc-800/80 bg-[#0a0a0d]/95 px-3 backdrop-blur-md sm:px-5">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           {/* Compact Brand Mark */}
@@ -794,12 +838,12 @@ export function App() {
             </span>
           </div>
 
-          {/* Narrow-width Left Control (< lg): Workbench -> Workspace/Preset Drawer, Matrix -> + 등록 */}
+          {/* Narrow-width Left Control (< lg) */}
           {view === 'workbench' ? (
             <button
               type="button"
               onClick={() => setNavDrawerOpen(true)}
-              aria-label="Workspace 및 Preset 메뉴 열기"
+              aria-label={t.openNavAria}
               className="inline-flex min-w-0 max-w-[140px] cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[13px] font-medium text-zinc-100 transition hover:border-zinc-600 lg:hidden"
             >
               <PanelLeft className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
@@ -810,25 +854,25 @@ export function App() {
             <button
               type="button"
               onClick={() => {
-                setWsPathInput(`D:\\work\\service-${workspaces.length + 1}`);
+                setWsPathInput('');
                 setWsModalOpen(true);
               }}
-              aria-label="새 Workspace 등록"
+              aria-label={t.addWorkspaceAria}
               className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[13px] font-medium text-zinc-100 transition hover:border-zinc-600 lg:hidden"
             >
               <Plus className="h-3.5 w-3.5 text-zinc-300" />
-              <span>등록</span>
+              <span>{t.add}</span>
             </button>
           )}
 
           <div className="hidden h-4 w-px bg-zinc-800 lg:block" />
 
-          {/* View Switcher (accessible aria-label/title for icon-only < sm) */}
+          {/* View Switcher */}
           <div className="inline-flex shrink-0 rounded-lg border border-zinc-800 bg-[#08090c] p-0.5">
             <button
               type="button"
-              aria-label="Workbench 뷰"
-              title="Workbench 뷰"
+              aria-label={t.workbenchView}
+              title={t.workbenchView}
               onClick={() => setView('workbench')}
               className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[13px] font-medium transition ${
                 view === 'workbench' ? 'bg-zinc-800 text-white' : 'text-zinc-300 hover:text-white'
@@ -839,8 +883,8 @@ export function App() {
             </button>
             <button
               type="button"
-              aria-label="Matrix 뷰"
-              title="Matrix 뷰"
+              aria-label={t.matrixView}
+              title={t.matrixView}
               onClick={() => setView('matrix')}
               className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[13px] font-medium transition ${
                 view === 'matrix' ? 'bg-zinc-800 text-white' : 'text-zinc-300 hover:text-white'
@@ -853,7 +897,19 @@ export function App() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          {/* Edge Case Simulator Menu (DEV-only, Ticket 15) */}
+          {/* Language Toggle (EN / KO) */}
+          <button
+            type="button"
+            onClick={toggleLocale}
+            aria-label={locale === 'en' ? 'Switch language to Korean' : '영어로 전환'}
+            title={locale === 'en' ? 'Switch to 한국어' : 'Switch to English'}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs font-medium text-zinc-200 transition hover:border-zinc-600 hover:text-white"
+          >
+            <Languages className="h-3.5 w-3.5 text-zinc-400" />
+            <span>{locale === 'en' ? 'EN' : 'KO'}</span>
+          </button>
+
+          {/* Edge Case Simulator Menu (DEV-only) */}
           {import.meta.env.DEV && (
             <div ref={simMenuRef} className="relative">
               <button
@@ -861,8 +917,8 @@ export function App() {
                 onClick={() => setSimMenuOpen((v) => !v)}
                 aria-expanded={simMenuOpen}
                 aria-haspopup="menu"
-                aria-label="Edge Case 시뮬레이터"
-                title="Edge Case 시뮬레이터"
+                aria-label="Edge Case Simulator"
+                title="Edge Case Simulator"
                 className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[13px] font-medium transition ${
                   activeWorkspace.health !== 'healthy' || activeWorkspace.simulatePartialFail
                     ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
@@ -876,19 +932,19 @@ export function App() {
               {simMenuOpen && (
                 <div
                   role="menu"
-                  aria-label="Edge Case 상태 주입 메뉴"
+                  aria-label="Edge Case Simulator Menu"
                   className="absolute right-0 z-40 mt-2 w-80 max-w-[calc(100vw-24px)] rounded-xl border border-zinc-700/80 bg-zinc-900 p-2 shadow-2xl ring-1 ring-white/10"
                 >
                   <div className="px-2.5 py-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                    {activeWorkspace.name} 상태 주입
+                    {t.simMenuTitle(activeWorkspace.name)}
                   </div>
                   {(
                     [
-                      { id: 'healthy', label: '정상 상태 (Happy Path)', desc: '모든 충돌·경고 해제' },
-                      { id: 'stale_disk', label: 'EC-1: 외부 변경 충돌', desc: '적용 직전 해시 불일치 차단' },
-                      { id: 'parse_warning', label: 'EC-2: 파싱 경고 (LOCKED)', desc: 'AGENTS.md 중복 섹션 자동 수정 잠금' },
-                      { id: 'missing_path', label: 'EC-3: 경로 유실 (Missing)', desc: '편집 잠금 + 경로 재지정/제거' },
-                      { id: 'partial_fail', label: 'EC-7: 다음 적용 시 부분 실패', desc: '권한 오류 리포트 + 즉시 Re-scan' },
+                      { id: 'healthy', label: t.simHealthy, desc: t.simHealthyDesc },
+                      { id: 'stale_disk', label: t.simStale, desc: t.simStaleDesc },
+                      { id: 'parse_warning', label: t.simParse, desc: t.simParseDesc },
+                      { id: 'missing_path', label: t.simMissing, desc: t.simMissingDesc },
+                      { id: 'partial_fail', label: t.simPartial, desc: t.simPartialDesc },
                     ] as const
                   ).map((opt) => {
                     const isActive = activeSimMode === opt.id;
@@ -919,15 +975,15 @@ export function App() {
           <button
             type="button"
             onClick={() => handleRequestRescan(activeWorkspace.id)}
-            aria-label="현재 Workspace 다시 스캔"
-            title="현재 Workspace 다시 스캔"
+            aria-label={t.rescanAria}
+            title={t.rescanAria}
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[13px] font-medium text-zinc-200 transition hover:border-zinc-600 hover:text-white"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">다시 스캔</span>
+            <span className="hidden lg:inline">{t.rescan}</span>
           </button>
 
-          {/* Narrow-width Apply Plan Drawer trigger (< xl, P1-HUD-1 neutral tone + count badge) */}
+          {/* Narrow-width Apply Plan Drawer trigger (< xl) */}
           {view === 'workbench' && (
             <button
               type="button"
@@ -946,21 +1002,19 @@ export function App() {
         </div>
       </header>
 
-      {/* Offline API Banner (never silently pretend mock writes hit disk) */}
+      {/* Offline API Banner */}
       {apiOfflineError && (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-500/35 bg-amber-500/12 px-4 py-2 text-[13px] text-amber-200">
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
-            <span>
-              로컬 API 서버에 연결할 수 없습니다 ({apiOfflineError}) — 오프라인 미리보기 상태이며 실제 파일은 수정되지 않습니다.
-            </span>
+            <span>{t.offlineBanner(apiOfflineError)}</span>
           </div>
           <button
             type="button"
             onClick={loadFromApi}
             className="cursor-pointer rounded-md bg-amber-400 px-3 py-1 text-xs font-semibold text-zinc-950 hover:bg-amber-300"
           >
-            다시 연결
+            {t.reconnect}
           </button>
         </div>
       )}
@@ -972,6 +1026,7 @@ export function App() {
             workspaces={workspaces}
             activeWorkspaceId={activeWorkspace.id}
             presets={presets}
+            locale={locale}
             onSelectWorkspace={handleSelectWorkspace}
             onOpenInWorkbench={(wsId) => {
               handleSelectWorkspace(wsId);
@@ -983,12 +1038,12 @@ export function App() {
         </div>
       ) : (
         <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)_390px] 2xl:grid-cols-[260px_minmax(0,1fr)_440px]">
-          {/* Left Rail (Surface Tier 1: #0a0a0d) */}
+          {/* Left Rail */}
           <aside className="hidden flex-col border-r border-zinc-800/80 bg-[#0a0a0d] p-4 lg:flex lg:overflow-y-auto">
             {renderWorkspacePresetNav(false)}
           </aside>
 
-          {/* Center Pane (Surface Tier 2: #0f1014 + max-w-[820px] ultrawide cap, P1-SPA-1 & P2-SPA-3) */}
+          {/* Center Pane */}
           <main className="@container flex flex-col border-zinc-800/80 bg-[#0f1014] px-5 py-6 pb-24 sm:px-6 lg:overflow-y-auto lg:pb-10 xl:border-r">
             <div className="mx-auto w-full max-w-[820px]">
             <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-zinc-800/80 pb-5">
@@ -1009,11 +1064,11 @@ export function App() {
                 <button
                   type="button"
                   disabled={isMissing}
-                  onClick={() => handleApplyPreset(activeWorkspace.id, 'my-default')}
+                  onClick={() => handleApplyPreset(activeWorkspace.id, 'local-default')}
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-[13px] font-medium text-zinc-100 transition hover:border-zinc-600 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Sparkles className="h-4 w-4 text-blue-400" />
-                  내 기본 구성
+                  {t.defaultPresetBtn}
                 </button>
                 {plan.changedCount > 0 && !isMissing && (
                   <button
@@ -1022,22 +1077,20 @@ export function App() {
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-700 px-3.5 py-2 text-[13px] font-medium text-zinc-300 hover:border-zinc-600 hover:text-white"
                   >
                     <RotateCcw className="h-4 w-4" />
-                    변경 되돌리기
+                    {t.revertChanges}
                   </button>
                 )}
               </div>
             </div>
 
-            {/* Edge Case Alert Banners (>= 13px scale, Issue 06) */}
+            {/* Edge Case Alert Banners */}
             {activeWorkspace.health === 'stale_disk' && (
               <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/12 px-4 py-3.5 text-[13px] text-amber-200">
                 <div className="flex items-start gap-2.5">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
                   <div>
-                    <div className="font-semibold text-amber-100">외부 변경 충돌 감지 (EC-1: Stale Disk)</div>
-                    <p className="mt-0.5 text-amber-200/85">
-                      편집 중 디스크의 Entry File이 외부에서 수정되었습니다. 데이터 유실을 막기 위해 자동 덮어쓰기가 차단되었습니다.
-                    </p>
+                    <div className="font-semibold text-amber-100">{t.staleBannerTitle}</div>
+                    <p className="mt-0.5 text-amber-200/85">{t.staleBannerBody}</p>
                   </div>
                 </div>
                 <button
@@ -1045,7 +1098,7 @@ export function App() {
                   onClick={() => handleRequestRescan(activeWorkspace.id)}
                   className="cursor-pointer rounded-lg bg-amber-400 px-3.5 py-2 text-[13px] font-semibold text-zinc-950 hover:bg-amber-300"
                 >
-                  디스크 다시 스캔
+                  {t.staleBannerCta}
                 </button>
               </div>
             )}
@@ -1055,14 +1108,14 @@ export function App() {
                 <div className="flex items-start gap-2.5">
                   <Lock className="mt-0.5 h-4 w-4 shrink-0 text-orange-400" />
                   <div>
-                    <div className="font-semibold text-orange-100">
-                      비표준 Managed Section 파싱 경고 (EC-2)
-                    </div>
+                    <div className="font-semibold text-orange-100">{t.parseBannerTitle}</div>
                     <p className="mt-0.5 text-orange-200/85">
                       <code className="font-mono text-orange-100">
                         {(activeWorkspace.parseWarningFiles ?? ['AGENTS.md']).join(', ')}
                       </code>
-                      에 <code className="font-mono">## Agent skills</code> Managed Section이 중복되어 해당 Entry File 스위치가 잠겼습니다.
+                      {t.parseBannerBodyMid}
+                      <code className="font-mono">## Agent skills</code>
+                      {t.parseBannerBodySuffix}
                     </p>
                   </div>
                 </div>
@@ -1071,7 +1124,7 @@ export function App() {
                   onClick={() => handleRequestRescan(activeWorkspace.id)}
                   className="cursor-pointer rounded-lg border border-orange-400/40 bg-orange-500/20 px-3.5 py-2 text-[13px] font-semibold text-orange-100 hover:bg-orange-500/30"
                 >
-                  수동 정리 후 재스캔
+                  {t.parseBannerCta}
                 </button>
               </div>
             )}
@@ -1081,10 +1134,8 @@ export function App() {
                 <div className="flex items-start gap-2.5">
                   <FolderX className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
                   <div>
-                    <div className="font-semibold text-rose-100">Workspace 경로를 찾을 수 없음 (EC-3)</div>
-                    <p className="mt-0.5 text-rose-200/85">
-                      Workspace 경로가 삭제·이동되었거나 접근 권한이 없습니다. 경로를 재지정하거나 목록에서 제거하세요.
-                    </p>
+                    <div className="font-semibold text-rose-100">{t.missingBannerTitle}</div>
+                    <p className="mt-0.5 text-rose-200/85">{t.missingBannerBody}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1096,14 +1147,14 @@ export function App() {
                     }}
                     className="cursor-pointer rounded-lg bg-rose-500 px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-rose-400"
                   >
-                    경로 재지정
+                    {t.relocateBtn}
                   </button>
                   <button
                     type="button"
                     onClick={() => handleRemoveWorkspace(activeWorkspace.id)}
                     className="cursor-pointer rounded-lg border border-rose-500/40 px-3.5 py-2 text-[13px] font-medium text-rose-200 hover:bg-rose-500/20"
                   >
-                    목록에서 제거
+                    {t.removeBtn}
                   </button>
                 </div>
               </div>
@@ -1111,13 +1162,11 @@ export function App() {
 
             {activeWorkspace.lastFailureReport && (
               <div className="mb-5 rounded-xl border border-rose-500/35 bg-rose-500/12 px-4 py-3.5 text-[13px] text-rose-200">
-                <div className="font-semibold text-rose-100">
-                  부분 쓰기 실패 리포트 (EC-7) — 디스크 재스캔 완료
-                </div>
+                <div className="font-semibold text-rose-100">{t.partialFailTitle}</div>
                 <div className="mt-2 space-y-1 font-mono text-xs">
                   {activeWorkspace.lastFailureReport.succeeded.map((p) => (
                     <div key={p} className="text-emerald-300">
-                      ✓ {p} (성공)
+                      ✓ {p} ({t.succeededTag})
                     </div>
                   ))}
                   {activeWorkspace.lastFailureReport.failed.map((f) => (
@@ -1129,7 +1178,7 @@ export function App() {
               </div>
             )}
 
-            {/* 4-Axis Switch Config Controls (Container-Query Adaptive, Issue 01) */}
+            {/* 4-Axis Switch Config Controls */}
             <div className={`divide-y divide-zinc-800/70 ${isMissing ? 'pointer-events-none opacity-45' : ''}`}>
               {/* 1. Entry Files */}
               <section className="grid grid-cols-1 gap-4 py-6 @2xl:grid-cols-[190px_1fr] @2xl:gap-5">
@@ -1139,14 +1188,16 @@ export function App() {
                     Entry Files
                   </h2>
                   <p className="mt-1.5 text-[13px] leading-relaxed text-zinc-400">
-                    모두 OFF 시 <code className="text-zinc-200">docs/agents/*.md</code>도 함께 삭제 예정으로 잡힙니다.
+                    {t.entryFilesDescPrefix}
+                    <code className="text-zinc-200">docs/agents/*.md</code>
+                    {t.entryFilesDescSuffix}
                   </p>
                 </div>
                 <div className="grid grid-cols-1 gap-3 @lg:grid-cols-2">
                   {(
                     [
-                      { file: 'AGENTS.md' as const, key: 'entryAgents' as const, desc: '범용 에이전트 Entry File' },
-                      { file: 'CLAUDE.md' as const, key: 'entryClaude' as const, desc: 'Claude Code Entry File' },
+                      { file: 'AGENTS.md' as const, key: 'entryAgents' as const, desc: t.entryAgentsDesc },
+                      { file: 'CLAUDE.md' as const, key: 'entryClaude' as const, desc: t.entryClaudeDesc },
                     ] as const
                   ).map((entry) => {
                     const isOn = cfg[entry.key];
@@ -1171,9 +1222,9 @@ export function App() {
                           </div>
                           <div className="mt-0.5 text-xs text-zinc-400">
                             {isLocked
-                              ? '파싱 경고로 자동 수정 잠김'
+                              ? t.lockedByParseWarn
                               : hasCustom
-                                ? '사용자 지침 보존됨'
+                                ? t.userInstructionsPreserved
                                 : entry.desc}
                           </div>
                         </div>
@@ -1193,32 +1244,30 @@ export function App() {
               <section className="grid grid-cols-1 gap-4 py-6 @2xl:grid-cols-[190px_1fr] @2xl:gap-5">
                 <div>
                   <h2 className="text-[15px] font-semibold text-zinc-100">Issue Tracker</h2>
-                  <p className="mt-1.5 text-[13px] leading-relaxed text-zinc-400">
-                    이슈·스펙 저장 위치와 PR/MR 트리아지 연결 여부를 정합니다.
-                  </p>
+                  <p className="mt-1.5 text-[13px] leading-relaxed text-zinc-400">{t.issueTrackerDesc}</p>
                 </div>
                 <div className="space-y-3.5">
                   <div className="inline-flex flex-wrap rounded-lg border border-zinc-800 bg-[#08090c] p-1">
-                    {TRACKERS.map((t) => (
+                    {TRACKERS.map((tr) => (
                       <button
-                        key={t.id}
+                        key={tr.id}
                         type="button"
                         onClick={() =>
                           updateDraftFields(
                             {
-                              tracker: t.id,
-                              prTriage: t.id === 'github' || t.id === 'gitlab' ? cfg.prTriage : false,
+                              tracker: tr.id,
+                              prTriage: tr.id === 'github' || tr.id === 'gitlab' ? cfg.prTriage : false,
                             },
                             'docs/agents/issue-tracker.md'
                           )
                         }
                         className={`cursor-pointer whitespace-nowrap rounded-md px-3.5 py-2 text-[13px] font-medium transition ${
-                          cfg.tracker === t.id
+                          cfg.tracker === tr.id
                             ? 'bg-zinc-800 text-white shadow-sm ring-1 ring-zinc-700'
                             : 'text-zinc-300 hover:text-white'
                         }`}
                       >
-                        {t.label}
+                        {tr.label}
                       </button>
                     ))}
                   </div>
@@ -1227,17 +1276,17 @@ export function App() {
                     <div className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800/90 bg-zinc-900/75 px-4 py-3">
                       <div>
                         <div className="text-sm font-medium text-zinc-100">
-                          {cfg.tracker === 'github' ? 'PR' : 'MR'} 트리아지 표면 사용
+                          {t.prTriageTitle(cfg.tracker === 'github' ? 'PR' : 'MR')}
                         </div>
                         <div className="mt-0.5 text-xs text-zinc-400">
-                          이슈와 동일한 트리아지 워크플로를 {cfg.tracker === 'github' ? 'PR' : 'MR'}에도 적용합니다.
+                          {t.prTriageDesc(cfg.tracker === 'github' ? 'PR' : 'MR')}
                         </div>
                       </div>
                       <Switch
                         checked={cfg.prTriage}
                         disabled={isMissing}
                         onChange={(next) => updateDraftFields({ prTriage: next }, 'docs/agents/issue-tracker.md')}
-                        label="PR/MR 트리아지 표면"
+                        label={t.prTriageTitle(cfg.tracker === 'github' ? 'PR' : 'MR')}
                       />
                     </div>
                   )}
@@ -1251,23 +1300,23 @@ export function App() {
                     <Tag className="h-4 w-4 text-zinc-400" />
                     Triage Labels
                   </h2>
-                  <p className="mt-1.5 text-[13px] leading-relaxed text-zinc-400">
-                    커스텀 라벨에 빈 값·중복이 있으면 적용이 차단됩니다.
-                  </p>
+                  <p className="mt-1.5 text-[13px] leading-relaxed text-zinc-400">{t.triageLabelsDesc}</p>
                 </div>
                 <div className="space-y-3.5">
                   <div className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800/90 bg-zinc-900/75 px-4 py-3">
                     <div>
-                      <div className="text-sm font-medium text-zinc-100">트리아지 라벨 가이드 활성화</div>
+                      <div className="text-sm font-medium text-zinc-100">{t.triageEnableTitle}</div>
                       <div className="mt-0.5 text-xs text-zinc-400">
-                        OFF 시 <code className="text-zinc-200">docs/agents/triage-labels.md</code> 제거
+                        {t.triageEnableDescPrefix}
+                        <code className="text-zinc-200">docs/agents/triage-labels.md</code>
+                        {t.triageEnableDescSuffix}
                       </div>
                     </div>
                     <Switch
                       checked={cfg.triageEnabled}
                       disabled={isMissing}
                       onChange={(next) => updateDraftFields({ triageEnabled: next }, 'docs/agents/triage-labels.md')}
-                      label="트리아지 라벨 활성화"
+                      label={t.triageEnableTitle}
                     />
                   </div>
 
@@ -1276,8 +1325,8 @@ export function App() {
                       <div className="inline-flex rounded-lg border border-zinc-800 bg-[#08090c] p-1">
                         {(
                           [
-                            { id: 'default', label: '기본 5종 라벨' },
-                            { id: 'custom', label: '커스텀 매핑' },
+                            { id: 'default', label: t.triageDefault5 },
+                            { id: 'custom', label: t.triageCustomMap },
                           ] as const
                         ).map((mode) => (
                           <button
@@ -1298,7 +1347,7 @@ export function App() {
                       {cfg.triageMode === 'custom' && (
                         <div className="grid grid-cols-1 gap-3 rounded-lg border border-zinc-800/90 bg-zinc-900/75 p-4 @md:grid-cols-2">
                           {TRIAGE_LABEL_META.map((item) => {
-                            const err = validation.labelErrors[item.key];
+                            const err = localizeValidationError(validation.labelErrors[item.key], locale);
                             return (
                               <label key={item.key} className="block">
                                 <span className="font-mono text-xs text-zinc-300">{item.canonical}</span>
@@ -1331,15 +1380,19 @@ export function App() {
                     Domain Docs
                   </h2>
                   <p className="mt-1.5 text-[13px] leading-relaxed text-zinc-400">
-                    <code className="text-zinc-200">GLOSSARY.md</code>와 <code className="text-zinc-200">docs/adr/</code> 배치 구조를 지정합니다.
+                    {t.domainDocsDescPrefix}
+                    <code className="text-zinc-200">GLOSSARY.md</code>
+                    {t.domainDocsDescMid}
+                    <code className="text-zinc-200">docs/adr/</code>
+                    {t.domainDocsDescSuffix}
                   </p>
                 </div>
                 <div className="space-y-3.5">
                   <div className="inline-flex flex-wrap rounded-lg border border-zinc-800 bg-[#08090c] p-1">
                     {(
                       [
-                        { id: 'single' as DomainLayout, label: 'Single-context (루트)' },
-                        { id: 'multi' as DomainLayout, label: 'Multi-context (모노레포)' },
+                        { id: 'single' as DomainLayout, label: t.domainSingle },
+                        { id: 'multi' as DomainLayout, label: t.domainMulti },
                       ] as const
                     ).map((layout) => (
                       <button
@@ -1359,9 +1412,7 @@ export function App() {
 
                   {cfg.domainLayout === 'multi' && (
                     <div>
-                      <label className="mb-1.5 block text-xs text-zinc-300">
-                        컨텍스트 디렉터리 (쉼표 구분)
-                      </label>
+                      <label className="mb-1.5 block text-xs text-zinc-300">{t.contextsLabel}</label>
                       <input
                         type="text"
                         value={cfg.contexts}
@@ -1375,7 +1426,7 @@ export function App() {
                       />
                       {validation.contextsError && (
                         <span className="mt-1.5 block text-xs text-rose-400">
-                          {validation.contextsError}
+                          {localizeValidationError(validation.contextsError, locale)}
                         </span>
                       )}
                     </div>
@@ -1386,13 +1437,14 @@ export function App() {
             </div>
           </main>
 
-          {/* Right Pane: Always-Visible Apply Plan (Surface Tier 1: #0a0a0d) */}
+          {/* Right Pane: Always-Visible Apply Plan */}
           <aside className="hidden bg-[#0a0a0d] p-4 xl:flex xl:flex-col xl:overflow-hidden">
             <ApplyPlanPanel
               workspace={activeWorkspace}
               plan={plan}
               validation={validation}
               selectedDiffPath={selectedDiffPath}
+              locale={locale}
               onSelectDiffPath={setSelectedDiffPath}
               onApplyPlan={() => handleApplyPlan(activeWorkspace.id)}
               onRequestRescan={() => handleRequestRescan(activeWorkspace.id)}
@@ -1402,7 +1454,7 @@ export function App() {
         </div>
       )}
 
-      {/* Narrow-Width Sticky Pending Dock (< xl, hidden while any Drawer is open, P1-HUD-1) */}
+      {/* Narrow-Width Sticky Pending Dock */}
       {view === 'workbench' &&
         plan.changedCount > 0 &&
         !isMissing &&
@@ -1411,10 +1463,10 @@ export function App() {
           <div className="fixed bottom-4 left-1/2 z-30 flex w-[min(620px,calc(100vw-24px))] -translate-x-1/2 items-center justify-between gap-3 rounded-xl border border-blue-500/35 bg-zinc-900/95 px-4 py-3 shadow-2xl backdrop-blur-md xl:hidden">
             <div className="min-w-0">
               <div className="text-[13px] font-semibold text-zinc-100">
-                {plan.changedCount}개 파일 변경 대기
+                {t.dockPendingTitle(plan.changedCount)}
               </div>
               <div className="font-mono text-xs text-zinc-300">
-                +{plan.creates} 생성 · ~{plan.updates} 수정 · -{plan.deletes} 삭제
+                {t.dockStats(plan.creates, plan.updates, plan.deletes)}
               </div>
             </div>
             <button
@@ -1422,12 +1474,12 @@ export function App() {
               onClick={() => setApplyDrawerOpen(true)}
               className="shrink-0 cursor-pointer rounded-lg bg-blue-600 px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-blue-500"
             >
-              Apply Plan 열기
+              {t.dockOpenPlan}
             </button>
           </div>
         )}
 
-      {/* Left Slide-Over Drawer: Workspace & Preset Navigation (< lg) */}
+      {/* Left Slide-Over Drawer */}
       <Drawer
         open={navDrawerOpen}
         title="Workspace & Preset"
@@ -1438,7 +1490,7 @@ export function App() {
         {renderWorkspacePresetNav(true)}
       </Drawer>
 
-      {/* Right Slide-Over Drawer: Apply Plan (< xl, bodyScrollable=false prevents double scroll) */}
+      {/* Right Slide-Over Drawer */}
       <Drawer
         open={applyDrawerOpen}
         title="Apply Plan"
@@ -1452,6 +1504,7 @@ export function App() {
           plan={plan}
           validation={validation}
           selectedDiffPath={selectedDiffPath}
+          locale={locale}
           inDrawer
           onSelectDiffPath={setSelectedDiffPath}
           onApplyPlan={() => handleApplyPlan(activeWorkspace.id)}
@@ -1463,7 +1516,7 @@ export function App() {
       {/* Save Custom Preset Dialog */}
       <Dialog
         open={presetModalOpen}
-        title="커스텀 프리셋 저장"
+        title={t.savePresetTitle}
         maxWidthClass="max-w-sm"
         onClose={() => setPresetModalOpen(false)}
       >
@@ -1473,7 +1526,7 @@ export function App() {
           value={presetNameInput}
           onChange={(e) => setPresetNameInput(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && handleCreatePreset()}
-          placeholder="프리셋 이름"
+          placeholder={t.presetNamePlaceholder}
           className={`w-full rounded-lg border bg-zinc-950 px-3 py-2 text-[13px] text-zinc-100 focus:outline-none ${
             presetNameError ? 'border-rose-500' : 'border-zinc-700 focus:border-blue-500'
           }`}
@@ -1485,7 +1538,7 @@ export function App() {
             onClick={() => setPresetModalOpen(false)}
             className="cursor-pointer rounded-lg border border-zinc-700 px-3.5 py-2 text-[13px] text-zinc-300 hover:text-white"
           >
-            취소
+            {t.cancel}
           </button>
           <button
             type="button"
@@ -1493,19 +1546,17 @@ export function App() {
             onClick={handleCreatePreset}
             className="cursor-pointer rounded-lg bg-blue-600 px-4 py-2 text-[13px] font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
           >
-            저장
+            {t.save}
           </button>
         </div>
       </Dialog>
 
-      {/* Register Workspace Dialog (Issues 05, 06, 10) */}
-      <Dialog
-        open={wsModalOpen}
-        title="Workspace 등록"
-        onClose={() => setWsModalOpen(false)}
-      >
+      {/* Register Workspace Dialog */}
+      <Dialog open={wsModalOpen} title={t.addWsTitle} onClose={() => setWsModalOpen(false)}>
         <p className="mb-3 text-[13px] text-zinc-300">
-          Workspace 경로를 입력하면 Entry File과 <code className="text-zinc-100">docs/agents/</code>를 자동 스캔합니다.
+          {t.addWsDescPrefix}
+          <code className="text-zinc-100">docs/agents/</code>
+          {t.addWsDescSuffix}
         </p>
         <input
           type="text"
@@ -1513,7 +1564,7 @@ export function App() {
           value={wsPathInput}
           onChange={(e) => setWsPathInput(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && handleAddWorkspace()}
-          placeholder="D:\work\my-repo"
+          placeholder={t.addWsPlaceholder}
           className={`w-full rounded-lg border bg-zinc-950 px-3 py-2 font-mono text-[13px] text-zinc-100 focus:outline-none ${
             wsPathError ? 'border-rose-500' : 'border-zinc-700 focus:border-blue-500'
           }`}
@@ -1525,7 +1576,7 @@ export function App() {
             onClick={() => setWsModalOpen(false)}
             className="cursor-pointer rounded-lg border border-zinc-700 px-3.5 py-2 text-[13px] text-zinc-300 hover:text-white"
           >
-            취소
+            {t.cancel}
           </button>
           <button
             type="button"
@@ -1533,15 +1584,15 @@ export function App() {
             onClick={handleAddWorkspace}
             className="cursor-pointer rounded-lg bg-blue-600 px-4 py-2 text-[13px] font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
           >
-            등록 및 스캔
+            {t.addWsSubmit}
           </button>
         </div>
       </Dialog>
 
-      {/* Relocate Missing Workspace Path Dialog (EC-3, Issues 05, 10) */}
+      {/* Relocate Missing Workspace Path Dialog */}
       <Dialog
         open={relocateModalOpen}
-        title="Workspace 경로 재지정"
+        title={t.relocateWsTitle}
         onClose={() => setRelocateModalOpen(false)}
       >
         <input
@@ -1561,7 +1612,7 @@ export function App() {
             onClick={() => setRelocateModalOpen(false)}
             className="cursor-pointer rounded-lg border border-zinc-700 px-3.5 py-2 text-[13px] text-zinc-300 hover:text-white"
           >
-            취소
+            {t.cancel}
           </button>
           <button
             type="button"
@@ -1569,20 +1620,19 @@ export function App() {
             onClick={handleRelocateWorkspace}
             className="cursor-pointer rounded-lg bg-blue-600 px-4 py-2 text-[13px] font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
           >
-            재지정 및 스캔
+            {t.relocateWsSubmit}
           </button>
         </div>
       </Dialog>
 
-      {/* Dirty Draft Re-scan Confirmation Dialog (EC-1, Issue 04) */}
+      {/* Dirty Draft Re-scan Confirmation Dialog */}
       <Dialog
         open={Boolean(rescanTargetWs)}
-        title="미적용 변경 사항 보호 확인"
+        title={t.rescanConfirmTitle}
         onClose={() => setRescanConfirmWsId(null)}
       >
         <p className="text-[13px] leading-relaxed text-zinc-300">
-          <strong className="text-zinc-100">{rescanTargetWs?.name}</strong>에 아직 적용하지 않은 변경 사항{' '}
-          <strong className="text-amber-300">{rescanTargetPlan?.changedCount ?? 0}건</strong>이 있습니다. 디스크를 다시 스캔할 때 어떻게 처리할까요?
+          {t.rescanConfirmBody(rescanTargetWs?.name ?? '', rescanTargetPlan?.changedCount ?? 0)}
         </p>
         <div className="mt-4 flex flex-col gap-2">
           <button
@@ -1590,21 +1640,21 @@ export function App() {
             onClick={() => rescanTargetWs && executeRescan(rescanTargetWs.id, true)}
             className="w-full cursor-pointer rounded-lg bg-blue-600 px-4 py-2.5 text-[13px] font-semibold text-white hover:bg-blue-500"
           >
-            미적용 변경 유지하고 디스크 기준 갱신
+            {t.rescanKeepDraft}
           </button>
           <button
             type="button"
             onClick={() => rescanTargetWs && executeRescan(rescanTargetWs.id, false)}
             className="w-full cursor-pointer rounded-lg border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-[13px] font-semibold text-rose-200 hover:bg-rose-500/25"
           >
-            미적용 변경 버리고 디스크로 초기화
+            {t.rescanDiscardDraft}
           </button>
           <button
             type="button"
             onClick={() => setRescanConfirmWsId(null)}
             className="mt-1.5 w-full cursor-pointer rounded-lg border border-zinc-700 px-4 py-2 text-[13px] text-zinc-300 hover:text-white"
           >
-            취소
+            {t.cancel}
           </button>
         </div>
       </Dialog>

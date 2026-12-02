@@ -1,5 +1,6 @@
 import { AlertTriangle, Check, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import type { ApplyPlan, ValidationErrors, Workspace } from '../shared/apply-plan';
+import { localizePlanNote, UI_COPY, type Locale } from '../lib/i18n';
 import { DiffViewer, OpBadge } from './ui';
 
 export function ApplyPlanPanel({
@@ -7,6 +8,7 @@ export function ApplyPlanPanel({
   plan,
   validation,
   selectedDiffPath,
+  locale = 'en',
   inDrawer = false,
   onSelectDiffPath,
   onApplyPlan,
@@ -17,12 +19,14 @@ export function ApplyPlanPanel({
   plan: ApplyPlan;
   validation: ValidationErrors;
   selectedDiffPath: string;
+  locale?: Locale;
   inDrawer?: boolean;
   onSelectDiffPath: (path: string) => void;
   onApplyPlan: () => void;
   onRequestRescan: () => void;
   onRevertDraft: () => void;
 }) {
+  const t = UI_COPY[locale];
   const selectedItem =
     plan.items.find((i) => i.path === selectedDiffPath) ??
     plan.items.find((i) => i.op !== 'UNCHANGED') ??
@@ -45,15 +49,16 @@ export function ApplyPlanPanel({
           )}
           <p className={`${inDrawer ? '' : 'mt-0.5'} text-[13px] text-zinc-400`}>
             {isMissing ? (
-              <span className="text-rose-400">경로 유실로 적용 불가</span>
+              <span className="text-rose-400">{t.planMissing}</span>
             ) : isStale ? (
-              <span className="text-amber-300">외부 변경 충돌 — 재스캔 필요</span>
+              <span className="text-amber-300">{t.planStale}</span>
             ) : plan.changedCount > 0 ? (
               <span>
-                <strong className="text-amber-300">{plan.changedCount}개 파일</strong> 변경 예정
+                <strong className="text-amber-300">{t.planChangedCount(plan.changedCount)}</strong>
+                {t.planChangedSuffix}
               </span>
             ) : (
-              <span className="text-emerald-400">디스크 상태와 일치함</span>
+              <span className="text-emerald-400">{t.planSynced}</span>
             )}
           </p>
         </div>
@@ -71,18 +76,18 @@ export function ApplyPlanPanel({
       {validation.hasErrors && (
         <div className="mb-2.5 flex shrink-0 items-start gap-2 rounded-lg border border-rose-500/35 bg-rose-500/12 px-3 py-2 text-[13px] text-rose-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-          <span>입력값 유효성 오류를 수정해야 Apply Plan을 적용할 수 있습니다.</span>
+          <span>{t.planValidationError}</span>
         </div>
       )}
 
       {plan.lockedCount > 0 && (
         <div className="mb-2.5 flex shrink-0 items-start gap-2 rounded-lg border border-orange-500/35 bg-orange-500/12 px-3 py-2 text-[13px] text-orange-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-orange-400" />
-          <span>파싱 경고가 감지된 파일({plan.lockedCount}개)은 자동 덮어쓰기에서 제외됩니다.</span>
+          <span>{t.planLockedWarn(plan.lockedCount)}</span>
         </div>
       )}
 
-      {/* Compact Capped File List (P1-SPA-2: max-h-[188px] so Diff gets 260px+ space) */}
+      {/* Compact Capped File List */}
       <div className="mb-3 max-h-[188px] shrink-0 space-y-1 overflow-y-auto pr-0.5">
         {plan.items.map((item) => {
           const isSel = selectedItem?.path === item.path;
@@ -116,11 +121,16 @@ export function ApplyPlanPanel({
       {/* Dedicated Scrollable Diff Viewport */}
       {selectedItem && (
         <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
-          <DiffViewer lines={selectedItem.diff} note={selectedItem.note} compact />
+          <DiffViewer
+            lines={selectedItem.diff}
+            note={localizePlanNote(selectedItem.note, locale)}
+            locale={locale}
+            compact
+          />
         </div>
       )}
 
-      {/* Pinned Footer CTA Bar (P2-HUD-3 concise copy for 390px pane) */}
+      {/* Pinned Footer CTA Bar */}
       <div className="mt-3 flex shrink-0 items-center gap-2 border-t border-zinc-800/80 pt-3">
         {plan.changedCount > 0 && !isMissing && (
           <button
@@ -129,7 +139,7 @@ export function ApplyPlanPanel({
             className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-zinc-700 px-3 py-2.5 text-[13px] font-medium text-zinc-300 transition hover:bg-zinc-900 hover:text-white"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            변경 되돌리기
+            {t.revertChanges}
           </button>
         )}
 
@@ -140,7 +150,7 @@ export function ApplyPlanPanel({
             className="inline-flex flex-1 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-amber-400 px-3.5 py-2.5 text-[13px] font-semibold text-zinc-950 shadow-sm transition hover:bg-amber-300"
           >
             <RefreshCw className="h-4 w-4" />
-            디스크 다시 스캔 필요
+            {t.planRescanCta}
           </button>
         ) : (
           <button
@@ -160,12 +170,12 @@ export function ApplyPlanPanel({
             )}
             <span>
               {validation.hasErrors
-                ? '유효성 오류 확인'
+                ? t.planFixErrorsCta
                 : isDeleteOnly
-                  ? `${plan.deletes}개 삭제 적용`
+                  ? t.planDeleteCta(plan.deletes)
                   : plan.changedCount > 0
-                    ? `적용 (${plan.changedCount}개 파일)`
-                    : '변경 사항 없음'}
+                    ? t.planApplyCta(plan.changedCount)
+                    : t.planNoChangesCta}
             </span>
             {!isApplyDisabled && (
               <kbd className="hidden rounded bg-black/25 px-1.5 py-0.5 font-mono text-[11px] font-medium text-white/80 sm:inline">

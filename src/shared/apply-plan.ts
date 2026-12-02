@@ -34,6 +34,7 @@ export interface Preset {
   name: string;
   description: string;
   builtin?: boolean;
+  aliases?: string[];
   config: SwitchConfig;
 }
 
@@ -119,11 +120,11 @@ export const TRIAGE_LABEL_META: Array<{
   canonical: string;
   hint: string;
 }> = [
-  { key: 'needsTriage', canonical: 'needs-triage', hint: '신규 이슈 초기 분류 대기' },
-  { key: 'needsInfo', canonical: 'needs-info', hint: '추가 정보·재현 단계 필요' },
-  { key: 'readyForAgent', canonical: 'ready-for-agent', hint: '에이전트 자동 작업 가능' },
-  { key: 'readyForHuman', canonical: 'ready-for-human', hint: '사람의 의사결정·리뷰 필요' },
-  { key: 'wontfix', canonical: 'wontfix', hint: '진행하지 않음' },
+  { key: 'needsTriage', canonical: 'needs-triage', hint: 'Awaiting initial triage' },
+  { key: 'needsInfo', canonical: 'needs-info', hint: 'Needs more details or repro steps' },
+  { key: 'readyForAgent', canonical: 'ready-for-agent', hint: 'Ready for autonomous agent execution' },
+  { key: 'readyForHuman', canonical: 'ready-for-human', hint: 'Requires human decision or review' },
+  { key: 'wontfix', canonical: 'wontfix', hint: 'Will not be actioned' },
 ];
 
 export function cloneSwitchConfig(cfg: SwitchConfig): SwitchConfig {
@@ -142,15 +143,15 @@ export function validateSwitchConfig(cfg: SwitchConfig): ValidationErrors {
     for (const meta of TRIAGE_LABEL_META) {
       const raw = cfg.labels[meta.key].trim();
       if (!raw) {
-        labelErrors[meta.key] = '라벨 이름을 입력하세요';
+        labelErrors[meta.key] = 'Label name is required';
         continue;
       }
       const norm = raw.toLowerCase();
       const firstKey = seen.get(norm);
       if (firstKey) {
-        labelErrors[meta.key] = '중복된 라벨입니다';
+        labelErrors[meta.key] = 'Duplicate label';
         if (!labelErrors[firstKey]) {
-          labelErrors[firstKey] = '중복된 라벨입니다';
+          labelErrors[firstKey] = 'Duplicate label';
         }
       } else {
         seen.set(norm, meta.key);
@@ -164,7 +165,7 @@ export function validateSwitchConfig(cfg: SwitchConfig): ValidationErrors {
       .map((s) => s.trim())
       .filter(Boolean);
     if (dirs.length === 0) {
-      contextsError = '최소 1개 이상의 컨텍스트 디렉터리를 입력하세요 (예: apps/api, packages/core)';
+      contextsError = 'Enter at least one context directory (e.g. apps/api, packages/core)';
     }
   }
 
@@ -177,10 +178,11 @@ export function validateSwitchConfig(cfg: SwitchConfig): ValidationErrors {
 
 export const BUILTIN_PRESETS: Preset[] = [
   {
-    id: 'my-default',
-    name: '내 기본 구성',
-    description: 'Local Markdown · 기본 5종 · Single-context · AGENTS & CLAUDE',
+    id: 'local-default',
+    name: 'Local Default',
+    description: 'Local Markdown · Default 5 labels · Single-context · AGENTS & CLAUDE',
     builtin: true,
+    aliases: ['my-default', '내 기본 구성'],
     config: {
       entryAgents: true,
       entryClaude: true,
@@ -190,14 +192,15 @@ export const BUILTIN_PRESETS: Preset[] = [
       triageMode: 'default',
       labels: { ...DEFAULT_TRIAGE_LABELS },
       domainLayout: 'single',
-      contexts: 'apps/api, packages/billing',
+      contexts: 'apps/api, packages/core',
     },
   },
   {
     id: 'local-monorepo',
-    name: '로컬 모노레포',
-    description: 'Local Markdown · 기본 5종 · Multi-context · AGENTS & CLAUDE',
+    name: 'Local Monorepo',
+    description: 'Local Markdown · Default 5 labels · Multi-context · AGENTS & CLAUDE',
     builtin: true,
+    aliases: ['로컬 모노레포'],
     config: {
       entryAgents: true,
       entryClaude: true,
@@ -212,9 +215,10 @@ export const BUILTIN_PRESETS: Preset[] = [
   },
   {
     id: 'github-team',
-    name: 'GitHub 팀 협업',
-    description: 'GitHub + PR 트리아지 · 기본 5종 · Single-context · AGENTS.md',
+    name: 'GitHub Team',
+    description: 'GitHub + PR triage · Default 5 labels · Single-context · AGENTS.md',
     builtin: true,
+    aliases: ['GitHub 팀 협업'],
     config: {
       entryAgents: true,
       entryClaude: false,
@@ -224,14 +228,15 @@ export const BUILTIN_PRESETS: Preset[] = [
       triageMode: 'default',
       labels: { ...DEFAULT_TRIAGE_LABELS },
       domainLayout: 'single',
-      contexts: 'apps/api, packages/billing',
+      contexts: 'apps/api, packages/core',
     },
   },
   {
     id: 'monorepo-multi',
-    name: '멀티 컨텍스트 모노레포',
-    description: 'GitHub + PR · 기본 5종 · Multi-context · AGENTS & CLAUDE',
+    name: 'Multi-context Monorepo',
+    description: 'GitHub + PR · Default 5 labels · Multi-context · AGENTS & CLAUDE',
     builtin: true,
+    aliases: ['멀티 컨텍스트 모노레포'],
     config: {
       entryAgents: true,
       entryClaude: true,
@@ -246,8 +251,19 @@ export const BUILTIN_PRESETS: Preset[] = [
   },
 ];
 
+export function findPresetByQuery(presets: Preset[], query: string): Preset | undefined {
+  const norm = query.trim().toLowerCase();
+  if (!norm) return undefined;
+  return presets.find(
+    (p) =>
+      p.id.toLowerCase() === norm ||
+      p.name.toLowerCase() === norm ||
+      (p.aliases?.some((alias) => alias.toLowerCase() === norm) ?? false)
+  );
+}
+
 export function createInitialWorkspaces(): Workspace[] {
-  const billingDisk: SwitchConfig = {
+  const apiDisk: SwitchConfig = {
     entryAgents: true,
     entryClaude: false,
     tracker: 'github',
@@ -262,10 +278,10 @@ export function createInitialWorkspaces(): Workspace[] {
       wontfix: 'wontfix',
     },
     domainLayout: 'multi',
-    contexts: 'apps/api, packages/billing',
+    contexts: 'apps/api, packages/core',
   };
 
-  const landingDisk: SwitchConfig = {
+  const webDisk: SwitchConfig = {
     entryAgents: false,
     entryClaude: false,
     tracker: 'local',
@@ -279,44 +295,43 @@ export function createInitialWorkspaces(): Workspace[] {
 
   return [
     {
-      id: 'ws-ux-ui',
-      name: 'ux_ui',
-      path: 'D:\\AI\\RESEARCH\\ux_ui',
+      id: 'ws-example-app',
+      name: 'my-app',
+      path: '/path/to/my-app',
       branch: 'main',
       health: 'healthy',
       userEntryPrefix: {
-        'AGENTS.md':
-          '# ux_ui Project Rules\n\n- Always run tests before committing.\n- Keep UI copy concise in Korean.\n',
+        'AGENTS.md': '# Project Rules\n\n- Always run tests before committing.\n',
         'CLAUDE.md': '',
       },
       diskConfig: cloneSwitchConfig(BUILTIN_PRESETS[0].config),
       draftConfig: cloneSwitchConfig(BUILTIN_PRESETS[0].config),
     },
     {
-      id: 'ws-billing',
-      name: 't3-billing-api',
-      path: 'D:\\work\\t3-billing-api',
-      branch: 'feat/stripe-v4',
-      health: 'healthy',
-      userEntryPrefix: {
-        'AGENTS.md': '# Billing API\n\n- Never log raw Stripe keys.\n- Run vitest on packages/billing before PR.\n',
-        'CLAUDE.md': '',
-      },
-      diskConfig: billingDisk,
-      draftConfig: cloneSwitchConfig(billingDisk),
-    },
-    {
-      id: 'ws-landing',
-      name: 'landing-next',
-      path: 'D:\\side\\landing-next',
+      id: 'ws-example-api',
+      name: 'example-api',
+      path: '/path/to/example-api',
       branch: 'main',
       health: 'healthy',
       userEntryPrefix: {
-        'AGENTS.md': '# Landing Page\n\n- Use pnpm only.\n',
+        'AGENTS.md': '# Example API\n\n- Run unit tests before opening a PR.\n',
         'CLAUDE.md': '',
       },
-      diskConfig: landingDisk,
-      draftConfig: cloneSwitchConfig(landingDisk),
+      diskConfig: apiDisk,
+      draftConfig: cloneSwitchConfig(apiDisk),
+    },
+    {
+      id: 'ws-example-web',
+      name: 'example-web',
+      path: '/path/to/example-web',
+      branch: 'main',
+      health: 'healthy',
+      userEntryPrefix: {
+        'AGENTS.md': '# Example Web\n\n- Keep components accessible.\n',
+        'CLAUDE.md': '',
+      },
+      diskConfig: webDisk,
+      draftConfig: cloneSwitchConfig(webDisk),
     },
   ];
 }
@@ -643,7 +658,7 @@ export function computeLineDiff(beforeText: string, afterText: string, preserveP
       .forEach((line) => {
         diff.push({ type: 'keep', oldLine: oldLine++, newLine: newLine++, text: line });
       });
-    diff.push({ type: 'hdr', text: '@@ Managed Section (## Agent skills) — 비파괴 영역 @@' });
+    diff.push({ type: 'hdr', text: '@@ Managed Section (## Agent skills) — Non-destructive region @@' });
   }
 
   const a = beforeText ? beforeText.trimEnd().split('\n') : [];
@@ -706,19 +721,19 @@ export function computeApplyPlan(ws: Workspace): ApplyPlan {
   ];
 
   for (const { file, key } of entrySpecs) {
-    // EC-2: 비표준 Managed Section 파싱 경고 시 해당 Entry File 자동 수정 잠금
+    // EC-2: Lock automatic edits on parse warning
     if (isEntryFileLocked(ws, file)) {
       items.push({
         path: file,
         op: 'LOCKED',
-        note: '중복된 ## Agent skills Managed Section 감지 — 안전을 위해 자동 수정이 잠겼습니다. 수동 정리 후 다시 스캔하세요.',
+        note: 'Duplicate ## Agent skills Managed Section detected — auto-edit locked for safety. Clean up manually and rescan.',
         additions: 0,
         deletions: 0,
         diff: [
-          { type: 'hdr', text: '@@ PARSE WARNING: 중복된 Managed Section 감지 @@' },
+          { type: 'hdr', text: '@@ PARSE WARNING: Duplicate Managed Section detected @@' },
           { type: 'keep', oldLine: 1, newLine: 1, text: '## Agent skills' },
           { type: 'keep', oldLine: 2, newLine: 2, text: '... (first Managed Section)' },
-          { type: 'del', oldLine: 14, text: '## Agent skills  <-- 중복 Managed Section 감지됨 (자동 덮어쓰기 차단)' },
+          { type: 'del', oldLine: 14, text: '## Agent skills  <-- duplicate Managed Section detected (overwrite blocked)' },
         ],
       });
       continue;
@@ -742,10 +757,10 @@ export function computeApplyPlan(ws: Workspace): ApplyPlan {
       path: file,
       op,
       note: userPrefix
-        ? '사용자 작성 지침 보존 · Managed Section만 갱신'
+        ? 'Preserves user instructions · updates Managed Section only'
         : op === 'DELETE'
-          ? 'Managed Section만 있던 파일이므로 삭제'
-          : '루트 Entry File',
+          ? 'File only contains Managed Section — will be deleted'
+          : 'Root Entry File',
       additions,
       deletions,
       diff,
@@ -770,8 +785,8 @@ export function computeApplyPlan(ws: Workspace): ApplyPlan {
       op,
       note:
         op === 'DELETE' && !draft.entryAgents && !draft.entryClaude
-          ? 'Entry File 전체 OFF 연동 삭제 대상'
-          : '에이전트 참조 가이드 문서',
+          ? 'Scheduled for deletion because all Entry Files are OFF'
+          : 'Agent reference guide document',
       additions,
       deletions,
       diff,

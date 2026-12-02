@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { DiffLine, FileOperation } from '../shared/apply-plan';
+import { UI_COPY, type Locale } from '../lib/i18n';
 import { Lock, ShieldCheck, WrapText, X } from 'lucide-react';
 
 // LIFO overlay stack so Escape only closes the topmost overlay & body scroll locks cleanly (P0-OVL-1)
@@ -112,25 +113,28 @@ export function DiffViewer({
   lines,
   note,
   compact = false,
+  locale = 'en',
 }: {
   lines: DiffLine[];
   note?: string;
   compact?: boolean;
+  locale?: Locale;
 }) {
   const [wrap, setWrap] = useState(true);
+  const t = UI_COPY[locale];
 
   return (
     <div className="flex flex-col overflow-hidden rounded-lg border border-zinc-800 bg-[#08090c]">
       <div className="flex items-start justify-between gap-2 border-b border-zinc-800/90 bg-zinc-900/75 px-3.5 py-2 text-[13px] text-zinc-300">
         <div className="flex min-w-0 items-start gap-2">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-          <span className="leading-snug">{note ?? 'Diff 미리보기'}</span>
+          <span className="leading-snug">{note ?? t.diffPreview}</span>
         </div>
         <button
           type="button"
           onClick={() => setWrap((w) => !w)}
           aria-pressed={wrap}
-          title={wrap ? '가로 스크롤 모드로 전환' : '자동 줄바꿈 모드로 전환'}
+          title={wrap ? t.wrapToScroll : t.wrapToWrap}
           className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-xs font-medium transition ${
             wrap
               ? 'border-blue-500/40 bg-blue-500/15 text-blue-200'
@@ -138,7 +142,7 @@ export function DiffViewer({
           }`}
         >
           <WrapText className="h-3.5 w-3.5" />
-          <span>줄바꿈</span>
+          <span>{t.wrapToggle}</span>
         </button>
       </div>
       <div className={`overflow-x-auto font-mono ${compact ? 'text-[12.5px] leading-6' : 'text-[13px] leading-6'}`}>
@@ -258,7 +262,7 @@ export function Dialog({
           </h3>
           <button
             type="button"
-            aria-label="닫기"
+            aria-label="Close"
             onClick={onClose}
             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
           >
@@ -335,7 +339,7 @@ export function Drawer({
           </h2>
           <button
             type="button"
-            aria-label="닫기"
+            aria-label="Close"
             onClick={onClose}
             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-zinc-800 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
           >

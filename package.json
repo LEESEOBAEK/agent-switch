@@ -1,16 +1,50 @@
 {
-  "name": "agent-switch",
-  "private": true,
+  "name": "@leeseobaek/agent-switch",
   "version": "0.1.0",
+  "description": "Local visual and CLI configuration switcher for agent-skills workspaces (AGENTS.md, CLAUDE.md, docs/agents/*)",
+  "license": "MIT",
+  "author": "LEESEOBAEK",
   "type": "module",
-  "bin": {
-    "agent-switch": "./bin/agent-switch.ts"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LEESEOBAEK/agent-switch.git"
   },
+  "homepage": "https://github.com/LEESEOBAEK/agent-switch#readme",
+  "bugs": {
+    "url": "https://github.com/LEESEOBAEK/agent-switch/issues"
+  },
+  "keywords": [
+    "agent-skills",
+    "agents-md",
+    "claude-md",
+    "ai-coding",
+    "claude-code",
+    "codex",
+    "cli",
+    "developer-tools"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "agent-switch": "./dist-cli/agent-switch.mjs"
+  },
+  "files": [
+    "dist",
+    "dist-cli",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "README.md",
+    "README.ko.md"
+  ],
   "scripts": {
     "dev": "bun run scripts/dev.ts",
     "dev:api": "bun run server/index.ts",
     "dev:web": "vite --port 5173",
-    "build": "tsc --noEmit && vite build",
+    "build:cli": "node scripts/build-cli.mjs",
+    "build": "tsc --noEmit && vite build && node scripts/build-cli.mjs",
+    "prepublishOnly": "npm run build",
+    "start": "node dist-cli/agent-switch.mjs",
     "preview": "vite preview --port 4173",
     "test": "bun test",
     "typecheck": "tsc --noEmit"

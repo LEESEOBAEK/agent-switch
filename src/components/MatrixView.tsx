@@ -10,32 +10,34 @@ import {
   type SwitchConfig,
   type Workspace,
 } from '../shared/apply-plan';
+import { localizePreset, UI_COPY, type Locale } from '../lib/i18n';
 
-function HealthPill({ health }: { health: Workspace['health'] }) {
+function HealthPill({ health, locale }: { health: Workspace['health']; locale: Locale }) {
+  const t = UI_COPY[locale];
   if (health === 'healthy') {
     return (
       <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/30">
-        정상
+        {t.matrixHealthHealthy}
       </span>
     );
   }
   if (health === 'stale_disk') {
     return (
       <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-200 ring-1 ring-amber-500/35">
-        외부 충돌
+        {t.matrixHealthStale}
       </span>
     );
   }
   if (health === 'parse_warning') {
     return (
       <span className="inline-flex items-center rounded-full bg-orange-500/15 px-2.5 py-0.5 text-xs font-medium text-orange-200 ring-1 ring-orange-500/35">
-        파싱 경고
+        {t.matrixHealthParse}
       </span>
     );
   }
   return (
     <span className="inline-flex items-center rounded-full bg-rose-500/15 px-2.5 py-0.5 text-xs font-medium text-rose-200 ring-1 ring-rose-500/35">
-      경로 없음
+      {t.matrixHealthMissing}
     </span>
   );
 }
@@ -44,6 +46,7 @@ export function MatrixView({
   workspaces,
   activeWorkspaceId,
   presets,
+  locale = 'en',
   onSelectWorkspace,
   onOpenInWorkbench,
   onUpdateDraft,
@@ -52,37 +55,37 @@ export function MatrixView({
   workspaces: Workspace[];
   activeWorkspaceId: string;
   presets: Preset[];
+  locale?: Locale;
   onSelectWorkspace: (wsId: string) => void;
   onOpenInWorkbench: (wsId: string) => void;
   onUpdateDraft: (wsId: string, updater: (cfg: SwitchConfig) => SwitchConfig) => void;
   onApplyPreset: (wsId: string, presetId: string) => void;
 }) {
-  const [selectedPresetId, setSelectedPresetId] = useState<string>(presets[0]?.id ?? 'my-default');
+  const t = UI_COPY[locale];
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(presets[0]?.id ?? 'local-default');
   const activeWs = workspaces.find((w) => w.id === activeWorkspaceId) ?? workspaces[0];
   const effectivePresetId = presets.some((p) => p.id === selectedPresetId)
     ? selectedPresetId
-    : presets[0]?.id ?? 'my-default';
+    : presets[0]?.id ?? 'local-default';
 
   return (
     <div className="mx-auto w-full max-w-7xl px-5 py-6">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold text-zinc-50">전체 Workspace 비교 (Matrix)</h1>
-          <p className="mt-1 text-[13px] text-zinc-400">
-            행을 클릭해 대상 Workspace를 선택하고, 프리셋을 일괄 불러오거나 셀에서 바로 토글한 뒤 Workbench에서 Apply Plan을 확인합니다.
-          </p>
+          <h1 className="text-lg font-semibold text-zinc-50">{t.matrixTitle}</h1>
+          <p className="mt-1 text-[13px] text-zinc-400">{t.matrixSubtitle}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <select
-            aria-label="적용할 프리셋 선택"
+            aria-label={t.matrixSelectPresetAria}
             value={effectivePresetId}
             onChange={(e) => setSelectedPresetId(e.target.value)}
             className="cursor-pointer rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-[13px] font-medium text-zinc-100"
           >
             {presets.map((pr) => (
               <option key={pr.id} value={pr.id}>
-                {pr.name}
+                {localizePreset(pr, locale).name}
               </option>
             ))}
           </select>
@@ -93,7 +96,7 @@ export function MatrixView({
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-600/20 px-3.5 py-2 text-[13px] font-medium text-blue-200 transition hover:bg-blue-600/30 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Sparkles className="h-4 w-4 text-blue-400" />
-            &ldquo;{activeWs?.name}&rdquo;에 적용
+            {t.matrixApplyTo(activeWs?.name ?? '')}
           </button>
         </div>
       </div>
@@ -103,7 +106,7 @@ export function MatrixView({
           <thead>
             <tr className="border-b border-zinc-800 bg-zinc-900/75 text-xs font-semibold text-zinc-300">
               <th className="px-4 py-3.5">Workspace</th>
-              <th className="px-3 py-3.5">상태</th>
+              <th className="px-3 py-3.5">{t.matrixColStatus}</th>
               <th className="px-3 py-3.5">AGENTS.md</th>
               <th className="px-3 py-3.5">CLAUDE.md</th>
               <th className="px-3 py-3.5">Issue Tracker</th>
@@ -153,14 +156,14 @@ export function MatrixView({
                   </td>
 
                   <td className="px-3 py-3.5">
-                    <HealthPill health={ws.health} />
+                    <HealthPill health={ws.health} locale={locale} />
                   </td>
 
                   <td className="px-3 py-3.5" onClick={(e) => e.stopPropagation()}>
                     <button
                       type="button"
                       disabled={disabled || agentsLocked}
-                      title={agentsLocked ? '파싱 경고로 자동 수정 잠김' : undefined}
+                      title={agentsLocked ? t.lockedByParseWarn : undefined}
                       onClick={() => {
                         onSelectWorkspace(ws.id);
                         onUpdateDraft(ws.id, (prev) => ({ ...prev, entryAgents: !prev.entryAgents }));
@@ -182,7 +185,7 @@ export function MatrixView({
                     <button
                       type="button"
                       disabled={disabled || claudeLocked}
-                      title={claudeLocked ? '파싱 경고로 자동 수정 잠김' : undefined}
+                      title={claudeLocked ? t.lockedByParseWarn : undefined}
                       onClick={() => {
                         onSelectWorkspace(ws.id);
                         onUpdateDraft(ws.id, (prev) => ({ ...prev, entryClaude: !prev.entryClaude }));
@@ -265,8 +268,8 @@ export function MatrixView({
                       className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-[13px] text-zinc-100 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <option value="off">OFF</option>
-                      <option value="default">기본 5종</option>
-                      <option value="custom">커스텀</option>
+                      <option value="default">{t.matrixTriageDefault}</option>
+                      <option value="custom">{t.matrixTriageCustom}</option>
                     </select>
                   </td>
 
@@ -292,7 +295,7 @@ export function MatrixView({
                       {v.hasErrors && (
                         <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/15 px-2 py-1 text-xs font-semibold text-rose-300 ring-1 ring-rose-500/35">
                           <AlertTriangle className="h-3 w-3" />
-                          오류
+                          {t.matrixError}
                         </span>
                       )}
                       {p.lockedCount > 0 && (
@@ -307,9 +310,9 @@ export function MatrixView({
                         className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-100 transition hover:border-blue-500/50 hover:text-white"
                       >
                         {p.changedCount > 0 ? (
-                          <span className="text-amber-300">{p.changedCount}건 검토</span>
+                          <span className="text-amber-300">{t.matrixReview(p.changedCount)}</span>
                         ) : (
-                          <span>열기</span>
+                          <span>{t.matrixOpen}</span>
                         )}
                         <ArrowUpRight className="h-3.5 w-3.5" />
                       </button>
