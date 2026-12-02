@@ -25,37 +25,37 @@ Built as an independent local companion for [`mattpocock/skills`](https://github
 
 ## Quick Start
 
-### Run from source (Node.js 20+ or Bun)
+### Run immediately with npx or bunx (Node.js 20+ or Bun)
+
+Inside any project directory:
+
+```bash
+npx @iamseobaek/agent-switch
+# or
+bunx @iamseobaek/agent-switch
+```
+
+This registers the current directory as a Workspace, starts a local server on `http://127.0.0.1:4311` (or reuses the already-running instance), and opens the web UI.
+
+Or install globally:
+
+```bash
+npm install -g @iamseobaek/agent-switch
+agent-switch
+```
+
+### Run from source
 
 ```bash
 git clone https://github.com/LEESEOBAEK/agent-switch.git
 cd agent-switch
 
 # Using Bun
-bun install
-bun run build
-bun link
+bun install && bun run build && bun link
 
 # Or using npm (Node.js 20+)
-npm install
-npm run build
-npm link
+npm install && npm run build && npm link
 ```
-
-Then run `agent-switch` inside any project directory:
-
-```bash
-agent-switch
-```
-
-This registers the current directory as a Workspace, starts a local server on `http://127.0.0.1:4311` (or reuses the already-running instance), and opens the web UI.
-
-> **Using npm / npx (after publishing `@iamseobaek/agent-switch`)**:
-> ```bash
-> npx @iamseobaek/agent-switch
-> # or
-> bunx @iamseobaek/agent-switch
-> ```
 
 ## CLI Usage
 

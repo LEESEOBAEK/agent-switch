@@ -25,37 +25,37 @@
 
 ## 빠른 시작
 
-### 소스에서 설치 (Node.js 20+ 또는 Bun)
+### npx / bunx로 바로 실행 (Node.js 20+ 또는 Bun)
+
+원하는 프로젝트 폴더에서 바로 실행하세요:
+
+```bash
+npx @iamseobaek/agent-switch
+# 또는
+bunx @iamseobaek/agent-switch
+```
+
+현재 폴더를 Workspace로 자동 등록하고 로컬 서버(`http://127.0.0.1:4311`)와 웹 UI를 엽니다. 이미 서버가 실행 중이면 재사용하고 현재 폴더만 연결합니다.
+
+전역 설치해서 `agent-switch` 명령어로 쓰려면:
+
+```bash
+npm install -g @iamseobaek/agent-switch
+agent-switch
+```
+
+### 소스에서 설치
 
 ```bash
 git clone https://github.com/LEESEOBAEK/agent-switch.git
 cd agent-switch
 
 # Bun 사용 시
-bun install
-bun run build
-bun link
+bun install && bun run build && bun link
 
 # 또는 npm 사용 시 (Node.js 20+)
-npm install
-npm run build
-npm link
+npm install && npm run build && npm link
 ```
-
-설치 후 원하는 프로젝트 폴더에서 `agent-switch`를 실행합니다:
-
-```bash
-agent-switch
-```
-
-현재 폴더를 Workspace로 자동 등록하고 로컬 서버(`http://127.0.0.1:4311`)와 웹 UI를 엽니다. 이미 서버가 실행 중이면 재사용하고 현재 폴더만 연결합니다.
-
-> **npm / npx 실행 (`@iamseobaek/agent-switch` 배포 후)**:
-> ```bash
-> npx @iamseobaek/agent-switch
-> # 또는
-> bunx @iamseobaek/agent-switch
-> ```
 
 ## CLI 사용법
 
