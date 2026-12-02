@@ -1,5 +1,5 @@
 {
-  "name": "@leeseobaek/agent-switch",
+  "name": "@iamseobaek/agent-switch",
   "version": "0.1.0",
   "description": "Local visual and CLI configuration switcher for agent-skills workspaces (AGENTS.md, CLAUDE.md, docs/agents/*)",
   "license": "MIT",

@@ -50,11 +50,11 @@ agent-switch
 
 현재 폴더를 Workspace로 자동 등록하고 로컬 서버(`http://127.0.0.1:4311`)와 웹 UI를 엽니다. 이미 서버가 실행 중이면 재사용하고 현재 폴더만 연결합니다.
 
-> **npm / npx 실행 (`@leeseobaek/agent-switch` 배포 후)**:
+> **npm / npx 실행 (`@iamseobaek/agent-switch` 배포 후)**:
 > ```bash
-> npx @leeseobaek/agent-switch
+> npx @iamseobaek/agent-switch
 > # 또는
-> bunx @leeseobaek/agent-switch
+> bunx @iamseobaek/agent-switch
 > ```
 
 ## CLI 사용법

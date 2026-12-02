@@ -50,11 +50,11 @@ agent-switch
 
 This registers the current directory as a Workspace, starts a local server on `http://127.0.0.1:4311` (or reuses the already-running instance), and opens the web UI.
 
-> **Using npm / npx (after publishing `@leeseobaek/agent-switch`)**:
+> **Using npm / npx (after publishing `@iamseobaek/agent-switch`)**:
 > ```bash
-> npx @leeseobaek/agent-switch
+> npx @iamseobaek/agent-switch
 > # or
-> bunx @leeseobaek/agent-switch
+> bunx @iamseobaek/agent-switch
 > ```
 
 ## CLI Usage
