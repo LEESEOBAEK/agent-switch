@@ -88,13 +88,14 @@ export function ApplyPlanPanel({
       )}
 
       {/* Compact Capped File List */}
-      <div className="mb-3 max-h-[188px] shrink-0 space-y-1 overflow-y-auto pr-0.5">
+      <div className="mb-3 max-h-[228px] shrink-0 space-y-1 overflow-y-auto pr-0.5">
         {plan.items.map((item) => {
           const isSel = selectedItem?.path === item.path;
           return (
             <button
               key={item.path}
               type="button"
+              aria-current={isSel ? 'true' : undefined}
               onClick={() => onSelectDiffPath(item.path)}
               className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition ${
                 isSel
@@ -124,6 +125,7 @@ export function ApplyPlanPanel({
           <DiffViewer
             lines={selectedItem.diff}
             note={localizePlanNote(selectedItem.note, locale)}
+            op={selectedItem.op}
             locale={locale}
             compact
           />

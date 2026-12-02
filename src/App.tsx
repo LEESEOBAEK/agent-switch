@@ -11,6 +11,7 @@ import {
   FolderGit2,
   FolderX,
   GitBranch,
+  GitPullRequestDraft,
   Languages,
   Layers,
   Lock,
@@ -80,6 +81,29 @@ const TRACKERS: Array<{ id: IssueTrackerKind; label: string }> = [
   { id: 'other', label: 'Other' },
 ];
 
+function isSameSwitchConfig(a: SwitchConfig, b: SwitchConfig): boolean {
+  if (
+    a.entryAgents !== b.entryAgents ||
+    a.entryClaude !== b.entryClaude ||
+    a.tracker !== b.tracker ||
+    a.prTriage !== b.prTriage ||
+    a.triageEnabled !== b.triageEnabled ||
+    a.triageMode !== b.triageMode ||
+    a.domainLayout !== b.domainLayout
+  ) {
+    return false;
+  }
+  if (a.domainLayout === 'multi' && a.contexts.trim() !== b.contexts.trim()) {
+    return false;
+  }
+  if (a.triageEnabled && a.triageMode === 'custom') {
+    for (const item of TRIAGE_LABEL_META) {
+      if (a.labels[item.key] !== b.labels[item.key]) return false;
+    }
+  }
+  return true;
+}
+
 export function App() {
   const [locale, setLocale] = useState<Locale>(loadInitialLocale);
   const t = UI_COPY[locale];
@@ -102,10 +126,13 @@ export function App() {
   // Modals
   const [presetModalOpen, setPresetModalOpen] = useState(false);
   const [presetNameInput, setPresetNameInput] = useState('');
+  const [presetNameTouched, setPresetNameTouched] = useState(false);
   const [wsModalOpen, setWsModalOpen] = useState(false);
   const [wsPathInput, setWsPathInput] = useState('');
+  const [wsPathTouched, setWsPathTouched] = useState(false);
   const [relocateModalOpen, setRelocateModalOpen] = useState(false);
   const [relocatePathInput, setRelocatePathInput] = useState('');
+  const [relocatePathTouched, setRelocatePathTouched] = useState(false);
   const [rescanConfirmWsId, setRescanConfirmWsId] = useState<string | null>(null);
 
   const simMenuRef = useRef<HTMLDivElement | null>(null);
@@ -460,6 +487,7 @@ export function App() {
       : null;
 
   const handleCreatePreset = async () => {
+    setPresetNameTouched(true);
     if (presetNameError || !activeWorkspace) return;
     const snapshot = cloneSwitchConfig(activeWorkspace.draftConfig);
     if (apiConnected) {
@@ -490,6 +518,7 @@ export function App() {
   };
 
   const handleAddWorkspace = async () => {
+    setWsPathTouched(true);
     if (wsPathError) return;
     if (apiConnected) {
       try {
@@ -540,6 +569,7 @@ export function App() {
   };
 
   const handleRelocateWorkspace = async () => {
+    setRelocatePathTouched(true);
     if (relocatePathError || !activeWorkspace) return;
     if (apiConnected) {
       try {
@@ -677,6 +707,7 @@ export function App() {
             type="button"
             onClick={() => {
               setWsPathInput('');
+              setWsPathTouched(false);
               setWsModalOpen(true);
               if (inDrawer) setNavDrawerOpen(false);
             }}
@@ -698,6 +729,7 @@ export function App() {
             <button
               key={ws.id}
               type="button"
+              aria-current={isSelected ? 'true' : undefined}
               onClick={() => {
                 handleSelectWorkspace(ws.id);
                 if (inDrawer) setNavDrawerOpen(false);
@@ -765,6 +797,7 @@ export function App() {
             disabled={isMissing}
             onClick={() => {
               setPresetNameInput(`${activeWorkspace.name} custom`);
+              setPresetNameTouched(false);
               setPresetModalOpen(true);
               if (inDrawer) setNavDrawerOpen(false);
             }}
@@ -778,20 +811,33 @@ export function App() {
         <div className="space-y-2">
           {presets.map((preset) => {
             const loc = localizePreset(preset, locale);
+            const isMatched = !isMissing && isSameSwitchConfig(cfg, preset.config);
             return (
               <div
                 key={preset.id}
-                className="group flex items-stretch gap-1 rounded-lg border border-zinc-800/90 bg-zinc-900/60 transition hover:border-blue-500/45 hover:bg-zinc-900"
+                className={`group flex items-stretch gap-1 rounded-lg border transition ${
+                  isMatched
+                    ? 'border-blue-500/45 bg-blue-500/[0.08]'
+                    : 'border-zinc-800/90 bg-zinc-900/60 hover:border-blue-500/45 hover:bg-zinc-900'
+                }`}
               >
                 <button
                   type="button"
                   disabled={isMissing}
+                  aria-pressed={isMatched}
                   onClick={() => handleApplyPreset(activeWorkspace.id, preset.id)}
                   className="min-w-0 flex-1 cursor-pointer px-3 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center justify-between gap-1.5">
                     <span className="truncate text-[13px] font-medium text-zinc-100">{loc.name}</span>
-                    {preset.builtin ? <Lock className="h-3 w-3 shrink-0 text-zinc-500" /> : null}
+                    {isMatched && (
+                      <span
+                        title={t.presetActiveBadge}
+                        className="inline-flex shrink-0 items-center text-blue-400"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </span>
+                    )}
                   </div>
                   <p className="mt-0.5 line-clamp-1 text-xs text-zinc-400">{loc.description}</p>
                 </button>
@@ -801,7 +847,7 @@ export function App() {
                     aria-label={t.deletePresetAria(loc.name)}
                     title={t.deletePresetTitle}
                     onClick={() => handleDeleteCustomPreset(preset.id)}
-                    className="flex cursor-pointer items-center px-2.5 text-zinc-400 opacity-0 transition hover:text-rose-400 group-hover:opacity-100 focus-visible:opacity-100"
+                    className="flex cursor-pointer items-center px-2.5 text-zinc-400 opacity-70 transition hover:text-rose-400 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -829,7 +875,7 @@ export function App() {
       <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-zinc-800/80 bg-[#0a0a0d]/95 px-3 backdrop-blur-md sm:px-5">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           {/* Compact Brand Mark */}
-          <div className="flex shrink-0 items-center gap-2">
+          <div className={`${view === 'workbench' ? 'hidden sm:flex' : 'flex'} shrink-0 items-center gap-2`}>
             <div className="flex h-7 w-7 items-center justify-center rounded-md bg-blue-500/15 text-blue-400 ring-1 ring-blue-500/30">
               <SlidersHorizontal className="h-4 w-4" />
             </div>
@@ -839,29 +885,16 @@ export function App() {
           </div>
 
           {/* Narrow-width Left Control (< lg) */}
-          {view === 'workbench' ? (
+          {view === 'workbench' && (
             <button
               type="button"
               onClick={() => setNavDrawerOpen(true)}
               aria-label={t.openNavAria}
-              className="inline-flex min-w-0 max-w-[140px] cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[13px] font-medium text-zinc-100 transition hover:border-zinc-600 lg:hidden"
+              className="inline-flex min-w-[96px] max-w-[165px] cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[13px] font-medium text-zinc-100 transition hover:border-zinc-600 lg:hidden"
             >
               <PanelLeft className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-              <span className="truncate">{activeWorkspace.name}</span>
+              <span className="min-w-0 flex-1 truncate text-left">{activeWorkspace.name}</span>
               <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setWsPathInput('');
-                setWsModalOpen(true);
-              }}
-              aria-label={t.addWorkspaceAria}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[13px] font-medium text-zinc-100 transition hover:border-zinc-600 lg:hidden"
-            >
-              <Plus className="h-3.5 w-3.5 text-zinc-300" />
-              <span>{t.add}</span>
             </button>
           )}
 
@@ -872,6 +905,7 @@ export function App() {
             <button
               type="button"
               aria-label={t.workbenchView}
+              aria-pressed={view === 'workbench'}
               title={t.workbenchView}
               onClick={() => setView('workbench')}
               className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[13px] font-medium transition ${
@@ -884,6 +918,7 @@ export function App() {
             <button
               type="button"
               aria-label={t.matrixView}
+              aria-pressed={view === 'matrix'}
               title={t.matrixView}
               onClick={() => setView('matrix')}
               className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[13px] font-medium transition ${
@@ -987,11 +1022,13 @@ export function App() {
           {view === 'workbench' && (
             <button
               type="button"
+              aria-label="Apply Plan"
+              title="Apply Plan"
               onClick={() => setApplyDrawerOpen(true)}
               className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[13px] font-medium text-zinc-100 transition hover:border-zinc-600 hover:bg-zinc-800 xl:hidden"
             >
               <FileDiff className="h-4 w-4 text-zinc-300" />
-              <span>Apply Plan</span>
+              <span className="hidden sm:inline">Apply Plan</span>
               {plan.changedCount > 0 && (
                 <span className="rounded-full bg-blue-500/20 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-blue-300">
                   {plan.changedCount}
@@ -1034,6 +1071,11 @@ export function App() {
             }}
             onUpdateDraft={(wsId, updater) => handleUpdateDraft(wsId, updater)}
             onApplyPreset={handleApplyPreset}
+            onAddWorkspace={() => {
+              setWsPathInput('');
+              setWsPathTouched(false);
+              setWsModalOpen(true);
+            }}
           />
         </div>
       ) : (
@@ -1044,7 +1086,7 @@ export function App() {
           </aside>
 
           {/* Center Pane */}
-          <main className="@container flex flex-col border-zinc-800/80 bg-[#0f1014] px-5 py-6 pb-24 sm:px-6 lg:overflow-y-auto lg:pb-10 xl:border-r">
+          <main className="@container flex flex-col border-zinc-800/80 bg-[#0f1014] px-5 py-6 pb-24 sm:px-6 lg:overflow-y-auto xl:border-r xl:pb-10">
             <div className="mx-auto w-full max-w-[820px]">
             <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-zinc-800/80 pb-5">
               <div className="min-w-0">
@@ -1085,10 +1127,10 @@ export function App() {
 
             {/* Edge Case Alert Banners */}
             {activeWorkspace.health === 'stale_disk' && (
-              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/12 px-4 py-3.5 text-[13px] text-amber-200">
-                <div className="flex items-start gap-2.5">
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/12 px-4 py-3.5 text-[13px] text-amber-200 @xl:flex-nowrap">
+                <div className="flex min-w-0 items-start gap-2.5">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                  <div>
+                  <div className="min-w-0">
                     <div className="font-semibold text-amber-100">{t.staleBannerTitle}</div>
                     <p className="mt-0.5 text-amber-200/85">{t.staleBannerBody}</p>
                   </div>
@@ -1096,7 +1138,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => handleRequestRescan(activeWorkspace.id)}
-                  className="cursor-pointer rounded-lg bg-amber-400 px-3.5 py-2 text-[13px] font-semibold text-zinc-950 hover:bg-amber-300"
+                  className="shrink-0 cursor-pointer whitespace-nowrap rounded-lg bg-amber-400 px-3.5 py-2 text-[13px] font-semibold text-zinc-950 hover:bg-amber-300"
                 >
                   {t.staleBannerCta}
                 </button>
@@ -1104,10 +1146,10 @@ export function App() {
             )}
 
             {activeWorkspace.health === 'parse_warning' && (
-              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-orange-500/35 bg-orange-500/12 px-4 py-3.5 text-[13px] text-orange-200">
-                <div className="flex items-start gap-2.5">
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-orange-500/35 bg-orange-500/12 px-4 py-3.5 text-[13px] text-orange-200 @xl:flex-nowrap">
+                <div className="flex min-w-0 items-start gap-2.5">
                   <Lock className="mt-0.5 h-4 w-4 shrink-0 text-orange-400" />
-                  <div>
+                  <div className="min-w-0">
                     <div className="font-semibold text-orange-100">{t.parseBannerTitle}</div>
                     <p className="mt-0.5 text-orange-200/85">
                       <code className="font-mono text-orange-100">
@@ -1122,7 +1164,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => handleRequestRescan(activeWorkspace.id)}
-                  className="cursor-pointer rounded-lg border border-orange-400/40 bg-orange-500/20 px-3.5 py-2 text-[13px] font-semibold text-orange-100 hover:bg-orange-500/30"
+                  className="shrink-0 cursor-pointer whitespace-nowrap rounded-lg border border-orange-400/40 bg-orange-500/20 px-3.5 py-2 text-[13px] font-semibold text-orange-100 hover:bg-orange-500/30"
                 >
                   {t.parseBannerCta}
                 </button>
@@ -1130,29 +1172,30 @@ export function App() {
             )}
 
             {isMissing && (
-              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/12 px-4 py-3.5 text-[13px] text-rose-200">
-                <div className="flex items-start gap-2.5">
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/12 px-4 py-3.5 text-[13px] text-rose-200 @xl:flex-nowrap">
+                <div className="flex min-w-0 items-start gap-2.5">
                   <FolderX className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-                  <div>
+                  <div className="min-w-0">
                     <div className="font-semibold text-rose-100">{t.missingBannerTitle}</div>
                     <p className="mt-0.5 text-rose-200/85">{t.missingBannerBody}</p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
                       setRelocatePathInput(activeWorkspace.path);
+                      setRelocatePathTouched(false);
                       setRelocateModalOpen(true);
                     }}
-                    className="cursor-pointer rounded-lg bg-rose-500 px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-rose-400"
+                    className="cursor-pointer whitespace-nowrap rounded-lg bg-rose-500 px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-rose-400"
                   >
                     {t.relocateBtn}
                   </button>
                   <button
                     type="button"
                     onClick={() => handleRemoveWorkspace(activeWorkspace.id)}
-                    className="cursor-pointer rounded-lg border border-rose-500/40 px-3.5 py-2 text-[13px] font-medium text-rose-200 hover:bg-rose-500/20"
+                    className="cursor-pointer whitespace-nowrap rounded-lg border border-rose-500/40 px-3.5 py-2 text-[13px] font-medium text-rose-200 hover:bg-rose-500/20"
                   >
                     {t.removeBtn}
                   </button>
@@ -1207,12 +1250,17 @@ export function App() {
                     return (
                       <div
                         key={entry.file}
+                        onClick={() => {
+                          if (!isMissing && !isLocked) {
+                            updateDraftFields({ [entry.key]: !isOn }, entry.file);
+                          }
+                        }}
                         className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-3.5 transition ${
                           isLocked
                             ? 'border-orange-500/45 bg-orange-500/[0.08]'
                             : isOn
-                              ? 'border-blue-500/45 bg-blue-500/[0.09]'
-                              : 'border-zinc-800/90 bg-zinc-900/75'
+                              ? 'cursor-pointer border-blue-500/45 bg-blue-500/[0.09] hover:border-blue-500/65'
+                              : 'cursor-pointer border-zinc-800/90 bg-zinc-900/75 hover:border-zinc-700'
                         }`}
                       >
                         <div className="min-w-0">
@@ -1228,12 +1276,14 @@ export function App() {
                                 : entry.desc}
                           </div>
                         </div>
-                        <Switch
-                          checked={isOn}
-                          disabled={isMissing || isLocked}
-                          onChange={(next) => updateDraftFields({ [entry.key]: next }, entry.file)}
-                          label={entry.file}
-                        />
+                        <div onClick={(e) => e.stopPropagation()}>
+                          <Switch
+                            checked={isOn}
+                            disabled={isMissing || isLocked}
+                            onChange={(next) => updateDraftFields({ [entry.key]: next }, entry.file)}
+                            label={entry.file}
+                          />
+                        </div>
                       </div>
                     );
                   })}
@@ -1243,7 +1293,10 @@ export function App() {
               {/* 2. Issue Tracker */}
               <section className="grid grid-cols-1 gap-4 py-6 @2xl:grid-cols-[190px_1fr] @2xl:gap-5">
                 <div>
-                  <h2 className="text-[15px] font-semibold text-zinc-100">Issue Tracker</h2>
+                  <h2 className="flex items-center gap-2 text-[15px] font-semibold text-zinc-100">
+                    <GitPullRequestDraft className="h-4 w-4 text-zinc-400" />
+                    Issue Tracker
+                  </h2>
                   <p className="mt-1.5 text-[13px] leading-relaxed text-zinc-400">{t.issueTrackerDesc}</p>
                 </div>
                 <div className="space-y-3.5">
@@ -1252,6 +1305,7 @@ export function App() {
                       <button
                         key={tr.id}
                         type="button"
+                        aria-pressed={cfg.tracker === tr.id}
                         onClick={() =>
                           updateDraftFields(
                             {
@@ -1273,7 +1327,14 @@ export function App() {
                   </div>
 
                   {(cfg.tracker === 'github' || cfg.tracker === 'gitlab') && (
-                    <div className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800/90 bg-zinc-900/75 px-4 py-3">
+                    <div
+                      onClick={() => {
+                        if (!isMissing) {
+                          updateDraftFields({ prTriage: !cfg.prTriage }, 'docs/agents/issue-tracker.md');
+                        }
+                      }}
+                      className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-zinc-800/90 bg-zinc-900/75 px-4 py-3 transition hover:border-zinc-700"
+                    >
                       <div>
                         <div className="text-sm font-medium text-zinc-100">
                           {t.prTriageTitle(cfg.tracker === 'github' ? 'PR' : 'MR')}
@@ -1282,12 +1343,14 @@ export function App() {
                           {t.prTriageDesc(cfg.tracker === 'github' ? 'PR' : 'MR')}
                         </div>
                       </div>
-                      <Switch
-                        checked={cfg.prTriage}
-                        disabled={isMissing}
-                        onChange={(next) => updateDraftFields({ prTriage: next }, 'docs/agents/issue-tracker.md')}
-                        label={t.prTriageTitle(cfg.tracker === 'github' ? 'PR' : 'MR')}
-                      />
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <Switch
+                          checked={cfg.prTriage}
+                          disabled={isMissing}
+                          onChange={(next) => updateDraftFields({ prTriage: next }, 'docs/agents/issue-tracker.md')}
+                          label={t.prTriageTitle(cfg.tracker === 'github' ? 'PR' : 'MR')}
+                        />
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1303,7 +1366,14 @@ export function App() {
                   <p className="mt-1.5 text-[13px] leading-relaxed text-zinc-400">{t.triageLabelsDesc}</p>
                 </div>
                 <div className="space-y-3.5">
-                  <div className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800/90 bg-zinc-900/75 px-4 py-3">
+                  <div
+                    onClick={() => {
+                      if (!isMissing) {
+                        updateDraftFields({ triageEnabled: !cfg.triageEnabled }, 'docs/agents/triage-labels.md');
+                      }
+                    }}
+                    className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-zinc-800/90 bg-zinc-900/75 px-4 py-3 transition hover:border-zinc-700"
+                  >
                     <div>
                       <div className="text-sm font-medium text-zinc-100">{t.triageEnableTitle}</div>
                       <div className="mt-0.5 text-xs text-zinc-400">
@@ -1312,12 +1382,14 @@ export function App() {
                         {t.triageEnableDescSuffix}
                       </div>
                     </div>
-                    <Switch
-                      checked={cfg.triageEnabled}
-                      disabled={isMissing}
-                      onChange={(next) => updateDraftFields({ triageEnabled: next }, 'docs/agents/triage-labels.md')}
-                      label={t.triageEnableTitle}
-                    />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <Switch
+                        checked={cfg.triageEnabled}
+                        disabled={isMissing}
+                        onChange={(next) => updateDraftFields({ triageEnabled: next }, 'docs/agents/triage-labels.md')}
+                        label={t.triageEnableTitle}
+                      />
+                    </div>
                   </div>
 
                   {cfg.triageEnabled && (
@@ -1332,6 +1404,7 @@ export function App() {
                           <button
                             key={mode.id}
                             type="button"
+                            aria-pressed={cfg.triageMode === mode.id}
                             onClick={() => updateDraftFields({ triageMode: mode.id }, 'docs/agents/triage-labels.md')}
                             className={`cursor-pointer whitespace-nowrap rounded-md px-3.5 py-1.5 text-[13px] font-medium transition ${
                               cfg.triageMode === mode.id
@@ -1398,6 +1471,7 @@ export function App() {
                       <button
                         key={layout.id}
                         type="button"
+                        aria-pressed={cfg.domainLayout === layout.id}
                         onClick={() => updateDraftFields({ domainLayout: layout.id }, 'docs/agents/domain.md')}
                         className={`cursor-pointer whitespace-nowrap rounded-md px-3.5 py-2 text-[13px] font-medium transition ${
                           cfg.domainLayout === layout.id
@@ -1460,7 +1534,7 @@ export function App() {
         !isMissing &&
         !applyDrawerOpen &&
         !navDrawerOpen && (
-          <div className="fixed bottom-4 left-1/2 z-30 flex w-[min(620px,calc(100vw-24px))] -translate-x-1/2 items-center justify-between gap-3 rounded-xl border border-blue-500/35 bg-zinc-900/95 px-4 py-3 shadow-2xl backdrop-blur-md xl:hidden">
+          <div className="fixed bottom-4 left-1/2 z-30 flex w-[min(620px,calc(100vw-24px))] -translate-x-1/2 items-center justify-between gap-3 rounded-xl border border-blue-500/35 bg-zinc-900/95 px-4 py-3 shadow-2xl backdrop-blur-md lg:left-[calc(248px+(100vw-248px)/2)] lg:w-[min(620px,calc(100vw-248px-32px))] xl:hidden">
             <div className="min-w-0">
               <div className="text-[13px] font-semibold text-zinc-100">
                 {t.dockPendingTitle(plan.changedCount)}
@@ -1483,6 +1557,7 @@ export function App() {
       <Drawer
         open={navDrawerOpen}
         title="Workspace & Preset"
+        closeLabel={t.close}
         side="left"
         widthClass="w-[min(320px,90vw)]"
         onClose={() => setNavDrawerOpen(false)}
@@ -1494,6 +1569,7 @@ export function App() {
       <Drawer
         open={applyDrawerOpen}
         title="Apply Plan"
+        closeLabel={t.close}
         side="right"
         widthClass="w-[min(520px,100vw)]"
         bodyScrollable={false}
@@ -1517,6 +1593,7 @@ export function App() {
       <Dialog
         open={presetModalOpen}
         title={t.savePresetTitle}
+        closeLabel={t.close}
         maxWidthClass="max-w-sm"
         onClose={() => setPresetModalOpen(false)}
       >
@@ -1524,14 +1601,21 @@ export function App() {
           type="text"
           autoFocus
           value={presetNameInput}
-          onChange={(e) => setPresetNameInput(e.target.value)}
+          onChange={(e) => {
+            setPresetNameTouched(true);
+            setPresetNameInput(e.target.value);
+          }}
           onKeyDown={(e) => e.key === 'Enter' && handleCreatePreset()}
           placeholder={t.presetNamePlaceholder}
           className={`w-full rounded-lg border bg-zinc-950 px-3 py-2 text-[13px] text-zinc-100 focus:outline-none ${
-            presetNameError ? 'border-rose-500' : 'border-zinc-700 focus:border-blue-500'
+            presetNameError && (presetNameTouched || Boolean(trimmedPresetName))
+              ? 'border-rose-500'
+              : 'border-zinc-700 focus:border-blue-500'
           }`}
         />
-        {presetNameError && <p className="mt-1.5 text-xs text-rose-400">{presetNameError}</p>}
+        {presetNameError && (presetNameTouched || Boolean(trimmedPresetName)) && (
+          <p className="mt-1.5 text-xs text-rose-400">{presetNameError}</p>
+        )}
         <div className="mt-4 flex justify-end gap-2">
           <button
             type="button"
@@ -1552,7 +1636,12 @@ export function App() {
       </Dialog>
 
       {/* Register Workspace Dialog */}
-      <Dialog open={wsModalOpen} title={t.addWsTitle} onClose={() => setWsModalOpen(false)}>
+      <Dialog
+        open={wsModalOpen}
+        title={t.addWsTitle}
+        closeLabel={t.close}
+        onClose={() => setWsModalOpen(false)}
+      >
         <p className="mb-3 text-[13px] text-zinc-300">
           {t.addWsDescPrefix}
           <code className="text-zinc-100">docs/agents/</code>
@@ -1562,14 +1651,21 @@ export function App() {
           type="text"
           autoFocus
           value={wsPathInput}
-          onChange={(e) => setWsPathInput(e.target.value)}
+          onChange={(e) => {
+            setWsPathTouched(true);
+            setWsPathInput(e.target.value);
+          }}
           onKeyDown={(e) => e.key === 'Enter' && handleAddWorkspace()}
           placeholder={t.addWsPlaceholder}
           className={`w-full rounded-lg border bg-zinc-950 px-3 py-2 font-mono text-[13px] text-zinc-100 focus:outline-none ${
-            wsPathError ? 'border-rose-500' : 'border-zinc-700 focus:border-blue-500'
+            wsPathError && (wsPathTouched || Boolean(trimmedWsPath))
+              ? 'border-rose-500'
+              : 'border-zinc-700 focus:border-blue-500'
           }`}
         />
-        {wsPathError && <p className="mt-1.5 text-xs text-rose-400">{wsPathError}</p>}
+        {wsPathError && (wsPathTouched || Boolean(trimmedWsPath)) && (
+          <p className="mt-1.5 text-xs text-rose-400">{wsPathError}</p>
+        )}
         <div className="mt-4 flex justify-end gap-2">
           <button
             type="button"
@@ -1593,19 +1689,27 @@ export function App() {
       <Dialog
         open={relocateModalOpen}
         title={t.relocateWsTitle}
+        closeLabel={t.close}
         onClose={() => setRelocateModalOpen(false)}
       >
         <input
           type="text"
           autoFocus
           value={relocatePathInput}
-          onChange={(e) => setRelocatePathInput(e.target.value)}
+          onChange={(e) => {
+            setRelocatePathTouched(true);
+            setRelocatePathInput(e.target.value);
+          }}
           onKeyDown={(e) => e.key === 'Enter' && handleRelocateWorkspace()}
           className={`w-full rounded-lg border bg-zinc-950 px-3 py-2 font-mono text-[13px] text-zinc-100 focus:outline-none ${
-            relocatePathError ? 'border-rose-500' : 'border-zinc-700 focus:border-blue-500'
+            relocatePathError && (relocatePathTouched || Boolean(trimmedRelocatePath))
+              ? 'border-rose-500'
+              : 'border-zinc-700 focus:border-blue-500'
           }`}
         />
-        {relocatePathError && <p className="mt-1.5 text-xs text-rose-400">{relocatePathError}</p>}
+        {relocatePathError && (relocatePathTouched || Boolean(trimmedRelocatePath)) && (
+          <p className="mt-1.5 text-xs text-rose-400">{relocatePathError}</p>
+        )}
         <div className="mt-4 flex justify-end gap-2">
           <button
             type="button"
@@ -1629,6 +1733,7 @@ export function App() {
       <Dialog
         open={Boolean(rescanTargetWs)}
         title={t.rescanConfirmTitle}
+        closeLabel={t.close}
         onClose={() => setRescanConfirmWsId(null)}
       >
         <p className="text-[13px] leading-relaxed text-zinc-300">
@@ -1664,7 +1769,7 @@ export function App() {
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed right-5 top-16 z-[60] flex max-w-md justify-end"
+          className="pointer-events-none fixed left-1/2 top-16 z-[60] flex w-[min(440px,calc(100vw-24px))] -translate-x-1/2 justify-center"
         >
           <div
             className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-[13px] font-medium shadow-xl backdrop-blur-md ${

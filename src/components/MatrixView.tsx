@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertTriangle, ArrowUpRight, FolderGit2, Lock, Sparkles } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, FolderGit2, Lock, Plus, Sparkles } from 'lucide-react';
 import {
   computeApplyPlan,
   isEntryFileLocked,
@@ -51,6 +51,7 @@ export function MatrixView({
   onOpenInWorkbench,
   onUpdateDraft,
   onApplyPreset,
+  onAddWorkspace,
 }: {
   workspaces: Workspace[];
   activeWorkspaceId: string;
@@ -60,6 +61,7 @@ export function MatrixView({
   onOpenInWorkbench: (wsId: string) => void;
   onUpdateDraft: (wsId: string, updater: (cfg: SwitchConfig) => SwitchConfig) => void;
   onApplyPreset: (wsId: string, presetId: string) => void;
+  onAddWorkspace: () => void;
 }) {
   const t = UI_COPY[locale];
   const [selectedPresetId, setSelectedPresetId] = useState<string>(presets[0]?.id ?? 'local-default');
@@ -77,6 +79,15 @@ export function MatrixView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onAddWorkspace}
+            aria-label={t.addWorkspaceAria}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-[13px] font-medium text-zinc-100 transition hover:border-zinc-600 hover:text-white"
+          >
+            <Plus className="h-4 w-4 text-zinc-300" />
+            <span>{t.add}</span>
+          </button>
           <select
             aria-label={t.matrixSelectPresetAria}
             value={effectivePresetId}
@@ -135,7 +146,14 @@ export function MatrixView({
               return (
                 <tr
                   key={ws.id}
+                  tabIndex={0}
                   onClick={() => onSelectWorkspace(ws.id)}
+                  onKeyDown={(e) => {
+                    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      onSelectWorkspace(ws.id);
+                    }
+                  }}
                   aria-selected={isSel}
                   className={`cursor-pointer transition ${
                     isSel
@@ -163,6 +181,8 @@ export function MatrixView({
                     <button
                       type="button"
                       disabled={disabled || agentsLocked}
+                      aria-pressed={!agentsLocked ? c.entryAgents : undefined}
+                      aria-label={`${ws.name} AGENTS.md`}
                       title={agentsLocked ? t.lockedByParseWarn : undefined}
                       onClick={() => {
                         onSelectWorkspace(ws.id);
@@ -185,6 +205,8 @@ export function MatrixView({
                     <button
                       type="button"
                       disabled={disabled || claudeLocked}
+                      aria-pressed={!claudeLocked ? c.entryClaude : undefined}
+                      aria-label={`${ws.name} CLAUDE.md`}
                       title={claudeLocked ? t.lockedByParseWarn : undefined}
                       onClick={() => {
                         onSelectWorkspace(ws.id);
@@ -231,6 +253,8 @@ export function MatrixView({
                       <button
                         type="button"
                         disabled={disabled}
+                        aria-pressed={c.prTriage}
+                        aria-label={`${ws.name} PR / MR triage`}
                         onClick={() => {
                           onSelectWorkspace(ws.id);
                           onUpdateDraft(ws.id, (prev) => ({ ...prev, prTriage: !prev.prTriage }));

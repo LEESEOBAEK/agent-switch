@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { DiffLine, FileOperation } from '../shared/apply-plan';
 import { UI_COPY, type Locale } from '../lib/i18n';
-import { Lock, ShieldCheck, WrapText, X } from 'lucide-react';
+import { FilePenLine, Lock, ShieldCheck, Trash2, WrapText, X } from 'lucide-react';
 
 // LIFO overlay stack so Escape only closes the topmost overlay & body scroll locks cleanly (P0-OVL-1)
 const overlayStack: symbol[] = [];
@@ -26,6 +26,33 @@ function popOverlay(id: symbol) {
 
 function isTopOverlay(id: symbol): boolean {
   return overlayStack.length > 0 && overlayStack[overlayStack.length - 1] === id;
+}
+
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function trapFocusInContainer(e: KeyboardEvent, container: HTMLElement | null) {
+  if (e.key !== 'Tab' || !container) return;
+  const focusables = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => el.offsetParent !== null
+  );
+  if (focusables.length === 0) {
+    e.preventDefault();
+    container.focus();
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = document.activeElement as HTMLElement | null;
+  if (e.shiftKey) {
+    if (!active || active === first || !container.contains(active)) {
+      e.preventDefault();
+      last.focus();
+    }
+  } else if (!active || active === last || !container.contains(active)) {
+    e.preventDefault();
+    first.focus();
+  }
 }
 
 export function Switch({
@@ -112,22 +139,35 @@ export function OpBadge({ op }: { op: FileOperation }) {
 export function DiffViewer({
   lines,
   note,
+  op,
   compact = false,
   locale = 'en',
 }: {
   lines: DiffLine[];
   note?: string;
+  op?: FileOperation;
   compact?: boolean;
   locale?: Locale;
 }) {
   const [wrap, setWrap] = useState(true);
   const t = UI_COPY[locale];
 
+  const HeaderIcon =
+    op === 'LOCKED' ? (
+      <Lock className="mt-0.5 h-4 w-4 shrink-0 text-orange-400" />
+    ) : op === 'DELETE' ? (
+      <Trash2 className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+    ) : op === 'UPDATE_FILE' ? (
+      <FilePenLine className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+    ) : (
+      <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+    );
+
   return (
     <div className="flex flex-col overflow-hidden rounded-lg border border-zinc-800 bg-[#08090c]">
       <div className="flex items-start justify-between gap-2 border-b border-zinc-800/90 bg-zinc-900/75 px-3.5 py-2 text-[13px] text-zinc-300">
         <div className="flex min-w-0 items-start gap-2">
-          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+          {HeaderIcon}
           <span className="leading-snug">{note ?? t.diffPreview}</span>
         </div>
         <button
@@ -197,12 +237,14 @@ export function DiffViewer({
 export function Dialog({
   open,
   title,
+  closeLabel = 'Close',
   onClose,
   maxWidthClass = 'max-w-md',
   children,
 }: {
   open: boolean;
   title: string;
+  closeLabel?: string;
   onClose: () => void;
   maxWidthClass?: string;
   children: ReactNode;
@@ -214,29 +256,38 @@ export function Dialog({
 
   useEffect(() => {
     if (!open) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
     const overlayId = Symbol('dialog');
     pushOverlay(overlayId);
 
-    // Move initial focus inside Dialog if not already focused inside (P2-OVL-3)
+    // Move initial focus inside Dialog if not already focused inside (P2-OVL-3).
+    // Prefer form controls over the header close button, which appears first in DOM order.
     const panel = panelRef.current;
     if (panel && !panel.contains(document.activeElement)) {
-      const firstFocusable = panel.querySelector<HTMLElement>(
-        'input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])'
-      );
+      const firstFocusable =
+        panel.querySelector<HTMLElement>(
+          'input:not([disabled]), textarea:not([disabled]), select:not([disabled])'
+        ) ?? panel.querySelector<HTMLElement>('button:not([disabled])');
       (firstFocusable ?? panel).focus();
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isTopOverlay(overlayId)) {
+      if (!isTopOverlay(overlayId)) return;
+      if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         onCloseRef.current();
+      } else if (e.key === 'Tab') {
+        trapFocusInContainer(e, panelRef.current);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       popOverlay(overlayId);
+      if (previousFocus && typeof previousFocus.focus === 'function') {
+        previousFocus.focus();
+      }
     };
   }, [open]);
 
@@ -262,7 +313,7 @@ export function Dialog({
           </h3>
           <button
             type="button"
-            aria-label="Close"
+            aria-label={closeLabel}
             onClick={onClose}
             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
           >
@@ -278,6 +329,7 @@ export function Dialog({
 export function Drawer({
   open,
   title,
+  closeLabel = 'Close',
   side = 'right',
   widthClass = 'w-[min(480px,100vw)]',
   bodyScrollable = true,
@@ -286,6 +338,7 @@ export function Drawer({
 }: {
   open: boolean;
   title: string;
+  closeLabel?: string;
   side?: 'left' | 'right';
   widthClass?: string;
   bodyScrollable?: boolean;
@@ -293,25 +346,39 @@ export function Drawer({
   children: ReactNode;
 }) {
   const titleId = useId();
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
     const overlayId = Symbol('drawer');
     pushOverlay(overlayId);
 
+    const panel = panelRef.current;
+    if (panel && !panel.contains(document.activeElement)) {
+      const firstFocusable = panel.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+      (firstFocusable ?? panel).focus();
+    }
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isTopOverlay(overlayId)) {
+      if (!isTopOverlay(overlayId)) return;
+      if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         onCloseRef.current();
+      } else if (e.key === 'Tab') {
+        trapFocusInContainer(e, panelRef.current);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       popOverlay(overlayId);
+      if (previousFocus && typeof previousFocus.focus === 'function') {
+        previousFocus.focus();
+      }
     };
   }, [open]);
 
@@ -325,10 +392,12 @@ export function Drawer({
       onClick={onClose}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`flex h-full ${widthClass} flex-col bg-[#0a0a0d] p-4 shadow-2xl ${
+        className={`flex h-full ${widthClass} flex-col bg-[#0a0a0d] p-4 shadow-2xl focus:outline-none ${
           side === 'left' ? 'border-r border-zinc-800' : 'border-l border-zinc-800'
         }`}
         onClick={(e) => e.stopPropagation()}
@@ -339,7 +408,7 @@ export function Drawer({
           </h2>
           <button
             type="button"
-            aria-label="Close"
+            aria-label={closeLabel}
             onClick={onClose}
             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-zinc-800 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
           >

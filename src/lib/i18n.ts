@@ -116,6 +116,7 @@ export const UI_COPY = {
     syncedTitle: 'Configured (SYNCED)',
     unconfiguredTitle: 'Not configured',
     saveCurrent: 'Save current',
+    presetActiveBadge: 'Active',
     deletePresetAria: (name: string) => `Delete preset ${name}`,
     deletePresetTitle: 'Delete custom preset',
     defaultPresetBtn: 'Local Default',
@@ -290,10 +291,11 @@ export const UI_COPY = {
     syncedTitle: '설정됨 (SYNCED)',
     unconfiguredTitle: '미설정',
     saveCurrent: '현재 저장',
+    presetActiveBadge: '현재 적용됨',
     deletePresetAria: (name: string) => `${name} 프리셋 삭제`,
     deletePresetTitle: '커스텀 프리셋 삭제',
     defaultPresetBtn: '내 기본 구성',
-    revertChanges: '변경 되돌리기',
+    revertChanges: '되돌리기',
 
     // Workbench sections
     entryFilesDescPrefix: '모두 OFF 시 ',
