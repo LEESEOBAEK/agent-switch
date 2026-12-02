@@ -1,0 +1,32 @@
+{
+  "name": "agent-switch",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "agent-switch": "./bin/agent-switch.ts"
+  },
+  "scripts": {
+    "dev": "bun run scripts/dev.ts",
+    "dev:api": "bun run server/index.ts",
+    "dev:web": "vite --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/react": "^19.1.4",
+    "@types/react-dom": "^19.1.4",
+    "@vitejs/plugin-react": "^4.5.0",
+    "tailwindcss": "^4.1.7",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}
