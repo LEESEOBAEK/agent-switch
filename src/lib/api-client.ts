@@ -10,6 +10,11 @@ import {
 export interface ScannedWorkspaceDto {
   id: string;
   name: string;
+  displayName?: Workspace['displayName'];
+  displayNameSource?: Workspace['displayNameSource'];
+  externalId?: string;
+  gitRemote?: string;
+  relocationCandidates?: Workspace['relocationCandidates'];
   path: string;
   branch: string;
   health: Workspace['health'];
@@ -23,6 +28,11 @@ export function hydrateWorkspace(dto: ScannedWorkspaceDto, preserveDraft?: Switc
   return {
     id: dto.id,
     name: dto.name,
+    displayName: dto.displayName,
+    displayNameSource: dto.displayNameSource,
+    externalId: dto.externalId,
+    gitRemote: dto.gitRemote,
+    relocationCandidates: dto.relocationCandidates,
     path: dto.path,
     branch: dto.branch,
     health: dto.health,
@@ -61,11 +71,29 @@ export async function fetchBootstrap(): Promise<{
   };
 }
 
-export async function apiRegisterWorkspace(path: string): Promise<Workspace> {
+export async function apiRegisterWorkspace(
+  path: string
+): Promise<{ workspace: Workspace; relocated: boolean }> {
   const res = await fetch('/api/workspaces', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ path }),
+  });
+  const data = await parseJson<{ workspace: ScannedWorkspaceDto; relocated?: boolean }>(res);
+  return {
+    workspace: hydrateWorkspace(data.workspace),
+    relocated: Boolean(data.relocated),
+  };
+}
+
+export async function apiRenameWorkspace(
+  id: string,
+  displayName: string | null
+): Promise<Workspace> {
+  const res = await fetch(`/api/workspaces/${encodeURIComponent(id)}/name`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ displayName }),
   });
   const data = await parseJson<{ workspace: ScannedWorkspaceDto }>(res);
   return hydrateWorkspace(data.workspace);

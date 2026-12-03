@@ -1,11 +1,15 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { Preset } from '../src/shared/apply-plan';
+import type { DisplayNameSource, Preset } from '../src/shared/apply-plan';
 import type { FsAdapter } from './fs-adapter';
 
 export interface WorkspaceRecord {
   id: string;
   path: string;
+  displayName?: string;
+  displayNameSource?: DisplayNameSource;
+  externalId?: string;
+  gitRemote?: string;
 }
 
 export interface PersistedState {

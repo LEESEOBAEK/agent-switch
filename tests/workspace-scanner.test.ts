@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { executeApplyPlan } from '../server/executor';
 import { createNodeFsAdapter } from '../server/fs-adapter';
-import { scanWorkspace } from '../server/scanner';
+import { normalizeGitRemote, scanWorkspace } from '../server/scanner';
 import { BUILTIN_PRESETS, cloneSwitchConfig } from '../src/shared/apply-plan';
 
 const fs = createNodeFsAdapter();
@@ -117,5 +117,69 @@ describe('WorkspaceScanner (Ticket 12)', () => {
     expect(rescanned.diskConfig.labels.readyForAgent).toBe('ai-ready');
     expect(rescanned.diskConfig.domainLayout).toBe('multi');
     expect(rescanned.diskConfig.contexts).toBe('packages/core, apps/web');
+  });
+
+  test('normalizes git remote URLs and resolves displayName with basename fallback', async () => {
+    expect(normalizeGitRemote('https://github.com/LEESEOBAEK/agent-switch.git')).toBe(
+      'github.com/leeseobaek/agent-switch'
+    );
+    expect(normalizeGitRemote('git@github.com:LEESEOBAEK/agent-switch.git')).toBe(
+      'github.com/leeseobaek/agent-switch'
+    );
+
+    const root = await makeTempRepo();
+    await fs.writeText(
+      join(root, '.git', 'config'),
+      '[remote "origin"]\n\turl = https://github.com/LEESEOBAEK/agent-switch.git\n'
+    );
+
+    const withAlias = await scanWorkspace(
+      { id: 'ws-alias', path: root, displayName: 'Agent Switch v1', displayNameSource: 'user' },
+      fs
+    );
+    expect(withAlias.name).toBe('Agent Switch v1');
+    expect(withAlias.displayName).toBe('Agent Switch v1');
+    expect(withAlias.displayNameSource).toBe('user');
+    expect(withAlias.gitRemote).toBe('github.com/leeseobaek/agent-switch');
+
+    const fallback = await scanWorkspace({ id: 'ws-plain', path: root }, fs);
+    expect(fallback.displayName).toBeUndefined();
+    expect(fallback.name).not.toBe('Agent Switch v1');
+  });
+
+  test('suggests relocation candidates prioritized by git_remote then sibling_agent_config', async () => {
+    const parent = await makeTempRepo();
+    const missingDir = join(parent, 'old-folder');
+    const siblingConfigDir = join(parent, 'other-agent-repo');
+    const renamedGitDir = join(parent, 'renamed-repo');
+    const alreadyRegisteredDir = join(parent, 'registered-repo');
+
+    await mkdir(siblingConfigDir, { recursive: true });
+    await mkdir(renamedGitDir, { recursive: true });
+    await mkdir(alreadyRegisteredDir, { recursive: true });
+
+    await fs.writeText(join(siblingConfigDir, 'AGENTS.md'), '# Other\n');
+    await fs.writeText(
+      join(renamedGitDir, '.git', 'config'),
+      '[remote "origin"]\n\turl = git@github.com:org/target-repo.git\n'
+    );
+    await fs.writeText(join(alreadyRegisteredDir, 'AGENTS.md'), '# Registered\n');
+
+    const registeredPaths = new Set([
+      missingDir.toLowerCase(),
+      alreadyRegisteredDir.toLowerCase(),
+    ]);
+
+    const res = await scanWorkspace(
+      { id: 'ws-moved', path: missingDir, gitRemote: 'github.com/org/target-repo' },
+      fs,
+      { registeredPaths }
+    );
+
+    expect(res.health).toBe('missing_path');
+    expect(res.relocationCandidates).toEqual([
+      { path: renamedGitDir, reason: 'git_remote' },
+      { path: siblingConfigDir, reason: 'sibling_agent_config' },
+    ]);
   });
 });

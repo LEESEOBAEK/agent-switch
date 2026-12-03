@@ -16,6 +16,7 @@ import {
   Layers,
   Lock,
   PanelLeft,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -24,6 +25,7 @@ import {
   Table2,
   Tag,
   Trash2,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -50,6 +52,7 @@ import {
   apiRegisterWorkspace,
   apiRelocateWorkspace,
   apiRemoveWorkspace,
+  apiRenameWorkspace,
   apiRescanWorkspace,
   fetchBootstrap,
   hydrateWorkspace,
@@ -134,8 +137,11 @@ export function App() {
   const [relocatePathInput, setRelocatePathInput] = useState('');
   const [relocatePathTouched, setRelocatePathTouched] = useState(false);
   const [rescanConfirmWsId, setRescanConfirmWsId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
 
   const simMenuRef = useRef<HTMLDivElement | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     saveLocale(locale);
@@ -221,6 +227,7 @@ export function App() {
 
   // Select workspace and auto-focus its first modified file (Issue 08)
   const handleSelectWorkspace = (wsId: string) => {
+    setEditingName(false);
     setSelectedWorkspaceId(wsId);
     const target = workspaces.find((w) => w.id === wsId);
     if (target) {
@@ -229,6 +236,13 @@ export function App() {
       setSelectedDiffPath(firstChanged?.path ?? 'AGENTS.md');
     }
   };
+
+  useEffect(() => {
+    if (editingName) {
+      nameInputRef.current?.focus();
+      nameInputRef.current?.select();
+    }
+  }, [editingName]);
 
   const updateWorkspace = (wsId: string, updater: (ws: Workspace) => Workspace) => {
     setWorkspaces((prev) => prev.map((w) => (w.id === wsId ? updater(w) : w)));
@@ -522,14 +536,19 @@ export function App() {
     if (wsPathError) return;
     if (apiConnected) {
       try {
-        const created = await apiRegisterWorkspace(trimmedWsPath);
-        setWorkspaces((prev) => [...prev, created]);
+        const { workspace: created, relocated } = await apiRegisterWorkspace(trimmedWsPath);
+        setWorkspaces((prev) =>
+          relocated ? prev.map((w) => (w.id === created.id ? created : w)) : [...prev, created]
+        );
         setSelectedWorkspaceId(created.id);
         setSelectedDiffPath('AGENTS.md');
         setWsModalOpen(false);
         setNavDrawerOpen(false);
         setView('workbench');
-        notify(t.toastWsAdded(created.name), 'success');
+        notify(
+          relocated ? t.toastWsAutoRelocated(created.name) : t.toastWsAdded(created.name),
+          'success'
+        );
         return;
       } catch (err) {
         notify(err instanceof Error ? err.message : t.toastWsAddFail, 'error');
@@ -568,12 +587,12 @@ export function App() {
     notify(t.toastWsAdded(name), 'success');
   };
 
-  const handleRelocateWorkspace = async () => {
-    setRelocatePathTouched(true);
-    if (relocatePathError || !activeWorkspace) return;
+  const handleRelocateToPath = async (nextPath: string) => {
+    if (!activeWorkspace || !nextPath.trim()) return;
+    const trimmed = nextPath.trim();
     if (apiConnected) {
       try {
-        const relocated = await apiRelocateWorkspace(activeWorkspace.id, trimmedRelocatePath);
+        const relocated = await apiRelocateWorkspace(activeWorkspace.id, trimmed);
         updateWorkspace(activeWorkspace.id, () => relocated);
         setRelocateModalOpen(false);
         notify(t.toastWsRelocated(relocated.name), 'success');
@@ -583,14 +602,64 @@ export function App() {
         return;
       }
     }
+    const parts = trimmed.split(/[\\/]/).filter(Boolean);
+    const fallbackName = parts[parts.length - 1] || activeWorkspace.id;
     updateWorkspace(activeWorkspace.id, (item) => ({
       ...item,
-      path: trimmedRelocatePath,
+      path: trimmed,
+      name: item.displayName || fallbackName,
       health: 'healthy',
+      relocationCandidates: undefined,
       lastFailureReport: null,
     }));
     setRelocateModalOpen(false);
     notify(t.toastWsRelocated(activeWorkspace.name), 'success');
+  };
+
+  const handleRelocateWorkspace = async () => {
+    setRelocatePathTouched(true);
+    if (relocatePathError || !activeWorkspace) return;
+    await handleRelocateToPath(trimmedRelocatePath);
+  };
+
+  const handleSaveWorkspaceName = async (nextDisplayName: string | null) => {
+    if (!activeWorkspace) return;
+    const trimmed = typeof nextDisplayName === 'string' ? nextDisplayName.trim() : '';
+    const payload = trimmed ? trimmed : null;
+
+    if (apiConnected) {
+      try {
+        const updated = await apiRenameWorkspace(activeWorkspace.id, payload);
+        updateWorkspace(activeWorkspace.id, (item) => ({
+          ...updated,
+          draftConfig: cloneSwitchConfig(item.draftConfig),
+        }));
+        setEditingName(false);
+        notify(
+          payload ? t.toastWsRenamed(updated.name) : t.toastWsNameReset(updated.name),
+          'success'
+        );
+        return;
+      } catch (err) {
+        notify(err instanceof Error ? err.message : t.toastWsRenameFail, 'error');
+        return;
+      }
+    }
+
+    const parts = activeWorkspace.path.split(/[\\/]/).filter(Boolean);
+    const fallbackName = parts[parts.length - 1] || activeWorkspace.id;
+    const resolvedName = payload || fallbackName;
+    updateWorkspace(activeWorkspace.id, (item) => ({
+      ...item,
+      name: resolvedName,
+      displayName: payload ?? undefined,
+      displayNameSource: payload ? 'user' : undefined,
+    }));
+    setEditingName(false);
+    notify(
+      payload ? t.toastWsRenamed(resolvedName) : t.toastWsNameReset(resolvedName),
+      'success'
+    );
   };
 
   const handleRemoveWorkspace = async (wsId: string) => {
@@ -1089,11 +1158,75 @@ export function App() {
           <main className="@container flex flex-col border-zinc-800/80 bg-[#0f1014] px-5 py-6 pb-24 sm:px-6 lg:overflow-y-auto xl:border-r xl:pb-10">
             <div className="mx-auto w-full max-w-[820px]">
             <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-zinc-800/80 pb-5">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h1 className="text-xl font-semibold tracking-tight text-zinc-50">
-                    {activeWorkspace.name}
-                  </h1>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  {editingName ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleSaveWorkspaceName(nameDraft);
+                      }}
+                      className="flex flex-wrap items-center gap-1.5"
+                    >
+                      <input
+                        ref={nameInputRef}
+                        type="text"
+                        value={nameDraft}
+                        onChange={(e) => setNameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setEditingName(false);
+                          }
+                        }}
+                        placeholder={t.renameWsPlaceholder}
+                        aria-label={t.renameWsAria}
+                        className="w-60 max-w-full rounded-lg border border-blue-500/60 bg-zinc-950 px-2.5 py-1 text-base font-semibold text-zinc-50 outline-none ring-2 ring-blue-500/25"
+                      />
+                      <button
+                        type="submit"
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-blue-500"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        {t.save}
+                      </button>
+                      {activeWorkspace.displayName && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveWorkspaceName(null)}
+                          className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-300 hover:border-zinc-600 hover:text-white"
+                        >
+                          {t.renameWsReset}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setEditingName(false)}
+                        aria-label={t.cancel}
+                        className="inline-flex cursor-pointer items-center rounded-md border border-zinc-800 p-1 text-zinc-400 hover:text-zinc-100"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </form>
+                  ) : (
+                    <>
+                      <h1 className="text-xl font-semibold tracking-tight text-zinc-50">
+                        {activeWorkspace.name}
+                      </h1>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNameDraft(activeWorkspace.displayName ?? activeWorkspace.name);
+                          setEditingName(true);
+                        }}
+                        aria-label={t.renameWsAria}
+                        title={t.renameWsAria}
+                        className="inline-flex cursor-pointer items-center rounded-md p-1 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  )}
                   <span className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-0.5 font-mono text-xs text-zinc-300">
                     <GitBranch className="h-3.5 w-3.5 text-zinc-400" />
                     {activeWorkspace.branch}
@@ -1172,34 +1305,71 @@ export function App() {
             )}
 
             {isMissing && (
-              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/12 px-4 py-3.5 text-[13px] text-rose-200 @xl:flex-nowrap">
-                <div className="flex min-w-0 items-start gap-2.5">
-                  <FolderX className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-                  <div className="min-w-0">
-                    <div className="font-semibold text-rose-100">{t.missingBannerTitle}</div>
-                    <p className="mt-0.5 text-rose-200/85">{t.missingBannerBody}</p>
+              <div className="mb-5 flex flex-col gap-3 rounded-xl border border-rose-500/35 bg-rose-500/12 px-4 py-3.5 text-[13px] text-rose-200">
+                <div className="flex flex-wrap items-center justify-between gap-3 @xl:flex-nowrap">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <FolderX className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-rose-100">{t.missingBannerTitle}</div>
+                      <p className="mt-0.5 text-rose-200/85">{t.missingBannerBody}</p>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRelocatePathInput(activeWorkspace.path);
+                        setRelocatePathTouched(false);
+                        setRelocateModalOpen(true);
+                      }}
+                      className="cursor-pointer whitespace-nowrap rounded-lg bg-rose-500 px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-rose-400"
+                    >
+                      {t.relocateBtn}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveWorkspace(activeWorkspace.id)}
+                      className="cursor-pointer whitespace-nowrap rounded-lg border border-rose-500/40 px-3.5 py-2 text-[13px] font-medium text-rose-200 hover:bg-rose-500/20"
+                    >
+                      {t.removeBtn}
+                    </button>
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRelocatePathInput(activeWorkspace.path);
-                      setRelocatePathTouched(false);
-                      setRelocateModalOpen(true);
-                    }}
-                    className="cursor-pointer whitespace-nowrap rounded-lg bg-rose-500 px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-rose-400"
-                  >
-                    {t.relocateBtn}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveWorkspace(activeWorkspace.id)}
-                    className="cursor-pointer whitespace-nowrap rounded-lg border border-rose-500/40 px-3.5 py-2 text-[13px] font-medium text-rose-200 hover:bg-rose-500/20"
-                  >
-                    {t.removeBtn}
-                  </button>
-                </div>
+
+                {activeWorkspace.relocationCandidates &&
+                  activeWorkspace.relocationCandidates.length > 0 && (
+                    <div className="border-t border-rose-500/25 pt-3">
+                      <div className="mb-2 text-xs font-semibold text-rose-100">
+                        {t.relocationCandidatesLabel}
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        {activeWorkspace.relocationCandidates.map((cand) => (
+                          <div
+                            key={cand.path}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/25 bg-zinc-950/60 px-3 py-2"
+                          >
+                            <div className="flex min-w-0 flex-wrap items-center gap-2">
+                              <span className="break-all font-mono text-xs text-zinc-100">
+                                {cand.path}
+                              </span>
+                              <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[11px] font-medium text-rose-200">
+                                {cand.reason === 'git_remote'
+                                  ? t.relocationReasonGit
+                                  : t.relocationReasonSibling}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handleRelocateToPath(cand.path)}
+                              className="shrink-0 cursor-pointer rounded-md bg-emerald-500/20 px-2.5 py-1 text-xs font-semibold text-emerald-200 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30"
+                            >
+                              {t.reconnectCandidateBtn}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
               </div>
             )}
 

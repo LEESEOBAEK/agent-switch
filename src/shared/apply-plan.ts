@@ -9,6 +9,13 @@ export type WorkspaceHealth =
   | 'parse_warning'
   | 'missing_path';
 
+export type DisplayNameSource = 'user' | 'sync';
+
+export interface RelocationCandidate {
+  path: string;
+  reason: 'git_remote' | 'sibling_agent_config';
+}
+
 export interface TriageLabelsMap {
   needsTriage: string;
   needsInfo: string;
@@ -46,6 +53,11 @@ export interface PartialFailureReport {
 export interface Workspace {
   id: string;
   name: string;
+  displayName?: string;
+  displayNameSource?: DisplayNameSource;
+  externalId?: string;
+  gitRemote?: string;
+  relocationCandidates?: RelocationCandidate[];
   path: string;
   branch: string;
   health: WorkspaceHealth;

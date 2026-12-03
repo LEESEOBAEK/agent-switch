@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createNodeFsAdapter } from '../server/fs-adapter';
@@ -176,5 +176,123 @@ describe('LocalStore & HTTP API Server (Ticket 14)', () => {
     expect(pruneData.removedIds.length).toBe(1);
     expect(pruneData.workspaces.length).toBe(1);
     expect(pruneData.workspaces[0].id).toBe(wsId);
+  });
+
+  test('supports inline rename, sync with user-alias protection, and auto-relocate on gitRemote match', async () => {
+    const parentDir = await makeTempDir('agent-switch-sync-parent-');
+    const dataDir = await makeTempDir('agent-switch-sync-data-');
+    const stateFilePath = join(dataDir, 'state.json');
+
+    const repoA = join(parentDir, 'ux_ui');
+    const repoB = join(parentDir, 'other_proj');
+    await fs.writeText(
+      join(repoA, '.git', 'config'),
+      '[remote "origin"]\n\turl = https://github.com/LEESEOBAEK/agent-switch.git\n'
+    );
+    await fs.writeText(join(repoB, 'AGENTS.md'), '# Repo B\n');
+
+    const srv = await startApiServer({
+      port: 0,
+      defaultCwd: repoA,
+      stateFilePath,
+    });
+    servers.push(srv);
+
+    // 1. Bootstrap discovers gitRemote
+    const bootRes = await fetch(`${srv.url}/api/bootstrap`);
+    const boot = (await bootRes.json()) as {
+      workspaces: Array<{ id: string; name: string; gitRemote?: string }>;
+    };
+    const wsId = boot.workspaces[0].id;
+    expect(boot.workspaces[0].gitRemote).toBe('github.com/leeseobaek/agent-switch');
+
+    // 2. Sync updates existing workspace name without importing repoB by default
+    const syncRes1 = await fetch(`${srv.url}/api/workspaces/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projects: [
+          { externalId: 't3-proj-1', path: repoA, name: 'Agent Switch v1' },
+          { externalId: 't3-proj-2', path: repoB, name: 'Other Project' },
+        ],
+        importNew: false,
+      }),
+    });
+    expect(syncRes1.status).toBe(200);
+    const syncData1 = (await syncRes1.json()) as {
+      updatedIds: string[];
+      importedIds: string[];
+      workspaces: Array<{ id: string; name: string; displayNameSource?: string }>;
+    };
+    expect(syncData1.updatedIds).toEqual([wsId]);
+    expect(syncData1.importedIds).toEqual([]);
+    expect(syncData1.workspaces.length).toBe(1);
+    expect(syncData1.workspaces[0].name).toBe('Agent Switch v1');
+    expect(syncData1.workspaces[0].displayNameSource).toBe('sync');
+
+    // 3. User renames via PATCH /name -> protected from subsequent sync overwrites
+    const renameRes = await fetch(`${srv.url}/api/workspaces/${wsId}/name`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName: 'My Custom Alias' }),
+    });
+    expect(renameRes.status).toBe(200);
+    const renamed = (await renameRes.json()) as {
+      workspace: { name: string; displayNameSource?: string };
+    };
+    expect(renamed.workspace.name).toBe('My Custom Alias');
+    expect(renamed.workspace.displayNameSource).toBe('user');
+
+    const syncRes2 = await fetch(`${srv.url}/api/workspaces/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projects: [
+          { externalId: 't3-proj-1', path: repoA, name: 'Agent Switch v2' },
+          { externalId: 't3-proj-2', path: repoB, name: 'Other Project' },
+        ],
+        importNew: true,
+      }),
+    });
+    expect(syncRes2.status).toBe(200);
+    const syncData2 = (await syncRes2.json()) as {
+      importedIds: string[];
+      workspaces: Array<{ id: string; name: string }>;
+    };
+    expect(syncData2.importedIds.length).toBe(1);
+    expect(syncData2.workspaces.find((w) => w.id === wsId)?.name).toBe('My Custom Alias');
+    expect(syncData2.workspaces.some((w) => w.name === 'Other Project')).toBe(true);
+
+    // 4. Resetting displayName allows folder fallback & future sync
+    const resetRes = await fetch(`${srv.url}/api/workspaces/${wsId}/name`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName: null }),
+    });
+    expect(resetRes.status).toBe(200);
+    const resetData = (await resetRes.json()) as {
+      workspace: { name: string; displayName?: string };
+    };
+    expect(resetData.workspace.name).toBe('ux_ui');
+    expect(resetData.workspace.displayName).toBeUndefined();
+
+    // 5. Renaming repoA on disk and registering new path auto-relocates existing missing_path record
+    const repoARenamed = join(parentDir, 'agent-switch-renamed');
+    await rename(repoA, repoARenamed);
+
+    const regMovedRes = await fetch(`${srv.url}/api/workspaces`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: repoARenamed }),
+    });
+    expect(regMovedRes.status).toBe(200);
+    const regMovedData = (await regMovedRes.json()) as {
+      relocated: boolean;
+      workspace: { id: string; path: string; health: string };
+    };
+    expect(regMovedData.relocated).toBe(true);
+    expect(regMovedData.workspace.id).toBe(wsId);
+    expect(regMovedData.workspace.path).toBe(repoARenamed);
+    expect(regMovedData.workspace.health).toBe('healthy');
   });
 });

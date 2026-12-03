@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 
 export interface FsAdapter {
   exists(filePath: string): Promise<boolean>;
   isDirectory(dirPath: string): Promise<boolean>;
+  listSubdirectories(dirPath: string): Promise<string[]>;
   readText(filePath: string): Promise<string | null>;
   writeText(filePath: string, content: string): Promise<void>;
   removeFile(filePath: string): Promise<void>;
@@ -29,6 +30,17 @@ export function createNodeFsAdapter(): FsAdapter {
         return s.isDirectory();
       } catch {
         return false;
+      }
+    },
+
+    async listSubdirectories(dirPath: string): Promise<string[]> {
+      try {
+        const entries = await readdir(dirPath, { withFileTypes: true });
+        return entries
+          .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
+          .map((e) => join(dirPath, e.name));
+      } catch {
+        return [];
       }
     },
 
